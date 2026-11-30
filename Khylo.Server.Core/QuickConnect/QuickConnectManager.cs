@@ -183,6 +183,9 @@ namespace Khylo.Server.Core.QuickConnect
             return result.AuthenticationResult;
         }
 
+        /// <inheritdoc/>
+        public bool IsCodeInUse(string code) => _currentRequests.ContainsKey((code ?? string.Empty).Trim().ToUpperInvariant());
+
         private string GenerateSecureRandom(int length = 32)
         {
             Span<byte> bytes = stackalloc byte[length];

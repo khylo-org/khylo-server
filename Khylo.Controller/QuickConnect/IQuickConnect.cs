@@ -44,5 +44,12 @@ namespace Khylo.Controller.QuickConnect
         /// <param name="secret">The secret.</param>
         /// <returns>The authentication result.</returns>
         AuthenticationResult GetAuthorizedRequest(string secret);
+
+        /// <summary>
+        /// Gets whether a code belongs to a Quick Connect request that is still waiting (a password reset code must never be one).
+        /// </summary>
+        /// <param name="code">The code.</param>
+        /// <returns>True when it does.</returns>
+        bool IsCodeInUse(string code);
     }
 }

@@ -96,10 +96,21 @@ namespace Khylo.Server.Implementations.Users
         public async Task<ForgotPasswordResult> StartForgotPasswordProcess(User? user, string enteredUsername, bool isInNetwork)
         {
             DateTime expireTime = DateTime.UtcNow.AddMinutes(30);
+
+            // The file is for someone who can open the server's own disk, so this way only works from the home network. The answer
+            // is the same for every name, so it doesn't tell whether one exists.
+            if (!isInNetwork)
+            {
+                // Marked obsolete upstream because different answers can give names away; this one is given for every name alike
+#pragma warning disable CS0618
+                return new ForgotPasswordResult { Action = ForgotPasswordAction.InNetworkRequired };
+#pragma warning restore CS0618
+            }
+
             var usernameHash = enteredUsername.ToUpperInvariant().GetMD5().ToString("N", CultureInfo.InvariantCulture);
             var pinFile = _passwordResetFileBase + usernameHash + ".json";
 
-            if (user is not null && isInNetwork)
+            if (user is not null)
             {
                 byte[] bytes = new byte[4];
                 RandomNumberGenerator.Fill(bytes);

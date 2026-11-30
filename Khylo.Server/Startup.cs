@@ -168,6 +168,8 @@ namespace Khylo.Server
             services.AddSingleton<Khylo.Server.Core.Library.NotificationInbox>();
             services.AddSingleton<Khylo.Controller.Library.INotificationInbox>(sp => sp.GetRequiredService<Khylo.Server.Core.Library.NotificationInbox>());
             services.AddHostedService(sp => sp.GetRequiredService<Khylo.Server.Core.Library.NotificationInbox>());
+            // "Forgot password" by approval (Docs/SIGN_IN.md): the requests waiting for their code to be typed, in memory only
+            services.AddSingleton<Khylo.Controller.Authentication.IPasswordResetRequests, Khylo.Server.Core.PasswordReset.PasswordResetRequests>();
             services.AddSingleton<Khylo.Server.Core.Mirroring.MirrorService>();
             services.AddSingleton<Khylo.Controller.Mirroring.IMirrorService>(sp => sp.GetRequiredService<Khylo.Server.Core.Mirroring.MirrorService>());
             services.AddHostedService(sp => sp.GetRequiredService<Khylo.Server.Core.Mirroring.MirrorService>());

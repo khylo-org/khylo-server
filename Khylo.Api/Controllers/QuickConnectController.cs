@@ -1,11 +1,15 @@
 using System;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
+using Khylo.Api.Extensions;
 using Khylo.Api.Helpers;
 using Khylo.Common.Extensions;
 using Khylo.Controller.Authentication;
+using Khylo.Controller.Library;
 using Khylo.Controller.Net;
 using Khylo.Controller.QuickConnect;
+using Khylo.Data;
+using Khylo.Model.Activity;
 using Khylo.Model.QuickConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -21,16 +25,30 @@ public class QuickConnectController : BaseKhyloApiController
 {
     private readonly IQuickConnect _quickConnect;
     private readonly IAuthorizationContext _authContext;
+    private readonly IPasswordResetRequests _resetRequests;
+    private readonly IUserManager _userManager;
+    private readonly IActivityManager _activityManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="QuickConnectController"/> class.
     /// </summary>
     /// <param name="quickConnect">Instance of the <see cref="IQuickConnect"/> interface.</param>
     /// <param name="authContext">Instance of the <see cref="IAuthorizationContext"/> interface.</param>
-    public QuickConnectController(IQuickConnect quickConnect, IAuthorizationContext authContext)
+    /// <param name="resetRequests">The waiting "Forgot password" requests (a code typed here may be one of them).</param>
+    /// <param name="userManager">The user manager.</param>
+    /// <param name="activityManager">The activity log.</param>
+    public QuickConnectController(
+        IQuickConnect quickConnect,
+        IAuthorizationContext authContext,
+        IPasswordResetRequests resetRequests,
+        IUserManager userManager,
+        IActivityManager activityManager)
     {
         _quickConnect = quickConnect;
         _authContext = authContext;
+        _resetRequests = resetRequests;
+        _userManager = userManager;
+        _activityManager = activityManager;
     }
 
     /// <summary>
@@ -116,6 +134,30 @@ public class QuickConnectController : BaseKhyloApiController
         catch (AuthenticationException)
         {
             return Unauthorized("Quick connect is disabled");
+        }
+        catch (ResourceNotFoundException)
+        {
+            // Not a Quick Connect code: it may be the caller's own "Forgot password" request (the iPhone's Add a Device types those
+            // here too). Only one's own: someone else's reset is approved by an administrator in the dashboard, which says so plainly.
+            var me = _userManager.GetUserById(User.GetUserId());
+            if (me is not null)
+            {
+                var auth = await _authContext.GetAuthorizationInfo(Request).ConfigureAwait(false);
+                var outcome = await PasswordResetApprover.ApproveAsync(
+                    _resetRequests,
+                    _activityManager,
+                    code,
+                    me,
+                    false,
+                    HttpContext.GetNormalizedRemoteIP().ToString(),
+                    auth.Device ?? auth.Client ?? "a signed-in device").ConfigureAwait(false);
+                if (outcome is { Outcome: PasswordResetApprovalOutcome.Approved or PasswordResetApprovalOutcome.AlreadyApproved })
+                {
+                    return true;
+                }
+            }
+
+            throw;
         }
     }
 }
