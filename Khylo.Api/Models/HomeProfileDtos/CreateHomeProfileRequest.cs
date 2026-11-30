@@ -20,7 +20,7 @@ public class CreateHomeProfileRequest
 
     /// <summary>
     /// Gets or sets a value indicating whether this is a kids profile, limited to the content below.
-    /// Only an administrator can change those limits afterwards.
+    /// The household's owner or an administrator can change those limits afterwards.
     /// </summary>
     public bool IsKids { get; set; }
 

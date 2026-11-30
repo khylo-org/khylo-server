@@ -92,6 +92,31 @@ public sealed class HomeProfileStore
     }
 
     /// <summary>
+    /// Moves every profile in one household to another, for when someone else becomes its owner. The old owner doesn't
+    /// come with them.
+    /// </summary>
+    /// <param name="fromOwnerId">The household's owner until now.</param>
+    /// <param name="toOwnerId">The new owner.</param>
+    public void MoveProfiles(Guid fromOwnerId, Guid toOwnerId)
+    {
+        Update(data =>
+        {
+            if (!data.Households.Remove(fromOwnerId, out var moving))
+            {
+                return;
+            }
+
+            if (!data.Households.TryGetValue(toOwnerId, out var profiles))
+            {
+                profiles = new List<Guid>();
+                data.Households[toOwnerId] = profiles;
+            }
+
+            profiles.AddRange(moving.Where(id => !id.Equals(toOwnerId) && !profiles.Contains(id)).ToList());
+        });
+    }
+
+    /// <summary>
     /// Removes a profile from its household and forgets its PIN.
     /// </summary>
     /// <param name="profileId">The profile.</param>

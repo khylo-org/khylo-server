@@ -11,11 +11,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Khylo.Server.Core.Updates;
 
 /// <summary>
-/// How an update gets installed when Khylo itself runs as a limited Windows account, which can't install anything.
+/// How an update gets installed when Khylo itself runs as a limited account, which can't install anything: a limited Windows
+/// account, and always on Linux, the Proxmox container and a Mac (see <see cref="UnixUpdate"/>).
 /// <para>
 /// Khylo does what it always did (finds the update, downloads it, checks Khylo's signature and the checksum) and then puts
 /// the files in a folder (update-stage) and says so. A separate task that runs as the system every few minutes
-/// (<c>khylo.exe --apply-update</c>, set up by the installer) finds them, and trusts none of it: it copies them to a
+/// (<c>khylo.exe --apply-update</c>, set up by the installer; on Linux and a Mac a root systemd timer or launchd daemon) finds them, and trusts none of it: it copies them to a
 /// folder only the system can open, checks the signature and the checksum again, installs only a build newer than the one
 /// installed, works out the file names itself, and only then hands the installer to the system's one-time update task.
 /// A Khylo that has been taken over can therefore only ask for a newer, genuine Khylo build to be installed.
@@ -62,7 +63,17 @@ public static class UpdateHelper
             return 0;
         }
 
-        return OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess ? Apply(cache) : 3;
+        if (!Environment.IsPrivilegedProcess)
+        {
+            return 3;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return Apply(cache);
+        }
+
+        return OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? ApplyUnix(cache) : 3;
     }
 
     /// <summary>
@@ -75,7 +86,21 @@ public static class UpdateHelper
     /// <param name="publicKeyPem">Khylo's public update key.</param>
     /// <returns>What to install.</returns>
     public static VerifiedUpdate Verify(string stage, string work, string installedBuild, string arch, string publicKeyPem)
+        => Verify(stage, work, installedBuild, version => $"khylo-server-{version}-windows-{arch}-setup.exe", publicKeyPem);
+
+    /// <summary>
+    /// Does everything the helper checks, on a copy in a folder only it can open, for an update whose file is named by
+    /// <paramref name="fileNameFor"/> (the .deb, the .tar.gz or the Mac download). Throws when anything is wrong.
+    /// </summary>
+    /// <param name="stage">The folder the update waits in.</param>
+    /// <param name="work">A folder only the helper's account can open, for the copies.</param>
+    /// <param name="installedBuild">The build that is installed now.</param>
+    /// <param name="fileNameFor">The update's file name for a version (worked out by the helper, never taken from the stage).</param>
+    /// <param name="publicKeyPem">Khylo's public update key.</param>
+    /// <returns>What to install.</returns>
+    public static VerifiedUpdate Verify(string stage, string work, string installedBuild, Func<string, string> fileNameFor, string publicKeyPem)
     {
+        ArgumentNullException.ThrowIfNull(fileNameFor);
         RefuseLinks(stage);
 
         // The marker is used up first, so an update that fails a check can't be tried again and again
@@ -106,7 +131,7 @@ public static class UpdateHelper
         }
 
         var version = build!.StartsWith("DEV-V", StringComparison.OrdinalIgnoreCase) ? build[5..] : build.TrimStart('V', 'v');
-        var fileName = $"khylo-server-{version}-windows-{arch}-setup.exe";
+        var fileName = fileNameFor(version);
         var port = request!.Port is >= 1 and <= 65535 ? request.Port : DefaultPort;
 
         var sums = CopyLimited(Path.Combine(stage, KhyloReleaseFeed.ChecksumsAsset), Path.Combine(work, KhyloReleaseFeed.ChecksumsAsset), MaxChecksumListBytes);
@@ -201,6 +226,48 @@ public static class UpdateHelper
         finally
         {
             CleanStage(stage, installerName);
+        }
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static int ApplyUnix(string cache)
+    {
+        var stage = StageFolder(cache);
+        string? work = null;
+        string? packageName = null;
+        try
+        {
+            var kind = UnixUpdate.HowInstalled();
+            if (kind == UnixUpdate.Kind.None || !UnixUpdate.HelperInstalled(kind))
+            {
+                throw new InvalidOperationException("This install doesn't update itself.");
+            }
+
+            // The owner a Mac's Khylo runs as is read from root's own file for it, never from what the server staged
+            var owner = kind == UnixUpdate.Kind.Mac ? UnixUpdate.MacOwner(File.ReadAllText(UnixUpdate.MacServerPlist)) : null;
+            work = UnixUpdate.CreatePrivateWorkFolder(UnixUpdate.PrivateRoot());
+            var architecture = RuntimeInformation.ProcessArchitecture;
+            var plan = Verify(stage, work, Khylo.Common.KhyloBuildInfo.Number, version => UnixUpdate.AssetName(kind, version, architecture), KhyloUpdateSignature.PublicKeyPem);
+            packageName = plan.FileName;
+
+            var script = Path.Combine(work, "update.sh");
+            File.WriteAllText(script, UnixUpdate.Script(kind, work, plan.SetupPath, plan.Sha256, plan.Build, plan.Port, owner));
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            UnixUpdate.StartScript(script, work);
+            return 0;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            if (work is not null)
+            {
+                TryWrite(Path.Combine(work, "update.log"), $"{DateTime.UtcNow:s} The staged update was refused: {ex.Message}{Environment.NewLine}");
+            }
+
+            return 1;
+        }
+        finally
+        {
+            CleanStage(stage, packageName);
         }
     }
 
@@ -315,8 +382,8 @@ public static class UpdateHelper
     /// What the helper settled on installing, after checking everything itself.
     /// </summary>
     /// <param name="Build">The build to install.</param>
-    /// <param name="FileName">The installer's file name (worked out here, never taken from the stage).</param>
-    /// <param name="SetupPath">Where the installer's copy is.</param>
+    /// <param name="FileName">The installer's or package's file name (worked out here, never taken from the stage).</param>
+    /// <param name="SetupPath">Where the copy of the installer or package is.</param>
     /// <param name="Sha256">The installer's checksum, as it is in Khylo's signed list.</param>
     /// <param name="Port">The port Khylo answers on, to check it started.</param>
     public sealed record VerifiedUpdate(string Build, string FileName, string SetupPath, string Sha256, int Port);

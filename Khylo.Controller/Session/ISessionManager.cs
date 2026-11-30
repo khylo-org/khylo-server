@@ -54,6 +54,12 @@ namespace Khylo.Controller.Session
         event EventHandler<SessionEventArgs> SessionControllerConnected;
 
         /// <summary>
+        /// Occurs when a session's last live connection is gone. The session itself is kept for a short while in case the
+        /// device comes straight back (<see cref="SessionEnded"/> follows if it doesn't).
+        /// </summary>
+        event EventHandler<SessionEventArgs> SessionConnectionLost;
+
+        /// <summary>
         /// Occurs when [capabilities changed].
         /// </summary>
         event EventHandler<SessionEventArgs> CapabilitiesChanged;

@@ -41,7 +41,8 @@ public class LiveTvGuideUploadController : BaseKhyloApiController
     /// <summary>
     /// Saves an uploaded guide file on the server.
     /// </summary>
-    /// <param name="file">The guide file (.xml or .xml.gz).</param>
+    /// <param name="file">The guide file (.xml or .xml.gz), sent as a form field. It has no [FromForm]: the controller reads files
+    /// from the form anyway, and the API description can't describe a file marked that way (the whole description failed).</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <response code="200">The file is saved; its path is returned.</response>
     /// <response code="400">No file, or not a guide file.</response>
@@ -51,7 +52,7 @@ public class LiveTvGuideUploadController : BaseKhyloApiController
     [RequestFormLimits(MultipartBodyLengthLimit = MaxGuideBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<GuideUploadResult>> UploadGuide([FromForm] IFormFile file, CancellationToken cancellationToken)
+    public async Task<ActionResult<GuideUploadResult>> UploadGuide(IFormFile file, CancellationToken cancellationToken)
     {
         if (file is null || file.Length == 0)
         {

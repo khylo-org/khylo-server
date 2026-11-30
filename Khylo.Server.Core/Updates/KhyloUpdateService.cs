@@ -22,10 +22,11 @@ using Microsoft.Extensions.Logging;
 namespace Khylo.Server.Core.Updates;
 
 /// <summary>
-/// Keeps Khylo up to date. It asks the public release page once in a while, remembers what it found, and on a
-/// Windows install (the installer's) can fetch the new installer, check it against the published checksum and run it
-/// in a separate system task that backs the old version up first and puts it back if the new one doesn't start.
-/// Other installs are told, plainly, that they update by hand for now.
+/// Keeps Khylo up to date. It asks the public release page once in a while, remembers what it found, and can fetch the new
+/// version, check Khylo's signature and the checksum, and have it installed by a part that runs with the system's rights, which
+/// backs the old version up first and puts it back if the new one doesn't start: on Windows the installer's tasks, on Linux
+/// (the .deb, the .tar.gz, and the Proxmox container) and a Mac the helper the package sets up (see <see cref="UnixUpdate"/>).
+/// Docker is told, plainly, how to update where Docker runs.
 /// </summary>
 public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
 {
@@ -320,12 +321,9 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
     {
         if (!OperatingSystem.IsWindows())
         {
-            if (File.Exists("/.dockerenv") || Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true")
-            {
-                return (false, "Khylo is running in Docker, and a container can't replace its own image. Where you run Docker, run \"docker compose pull\" and then \"docker compose up -d\" (on a NAS, use its pull and recreate buttons). If you installed from a downloaded Docker file, load the new file with \"docker load -i\" and run \"docker compose up -d\". Your library and settings stay as they are.");
-            }
-
-            return (false, "On this kind of install Khylo doesn't update itself yet. Download the new version from the release page and install it the way you did before.");
+            // Linux, the Proxmox container and a Mac: through the helper the package set up; Docker can't
+            var kind = UnixUpdate.HowInstalled();
+            return UnixUpdate.Decide(UnixUpdate.InContainer(), IsRealBuild, kind, UnixUpdate.HelperInstalled(kind));
         }
 
         if (!IsRealBuild)
@@ -354,7 +352,8 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
 
     private async Task PrepareAndHandOverAsync(string build, string startedBy, CancellationToken cancellationToken)
     {
-        if (!OperatingSystem.IsWindows())
+        var unixKind = OperatingSystem.IsWindows() ? UnixUpdate.Kind.None : UnixUpdate.HowInstalled();
+        if (!OperatingSystem.IsWindows() && unixKind == UnixUpdate.Kind.None)
         {
             throw new PlatformNotSupportedException();
         }
@@ -368,10 +367,14 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
         var release = await FindReleaseAsync(build, cancellationToken).ConfigureAwait(false);
         var version = build.StartsWith("DEV-V", StringComparison.OrdinalIgnoreCase) ? build[5..] : build.TrimStart('V', 'v');
         var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
-        var fileName = $"khylo-server-{version}-windows-{arch}-setup.exe";
+
+        // The same file the helper will look for: the Windows installer, or the .deb, .tar.gz or Mac download this install came from
+        var fileName = OperatingSystem.IsWindows()
+            ? $"khylo-server-{version}-windows-{arch}-setup.exe"
+            : UnixUpdate.AssetName(unixKind, version, RuntimeInformation.ProcessArchitecture);
         if (!release.Assets.TryGetValue(fileName, out var address) || !address.StartsWith(KhyloReleaseFeed.DownloadPrefix, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"The release doesn't have the Windows installer for this PC ({fileName}).");
+            throw new InvalidOperationException($"The release doesn't have the download for this server ({fileName}).");
         }
 
         if (!release.Assets.TryGetValue(KhyloReleaseFeed.ChecksumsAsset, out var sumsAddress) || !sumsAddress.StartsWith(KhyloReleaseFeed.DownloadPrefix, StringComparison.Ordinal))
@@ -402,12 +405,22 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
 
         AddLog("The checksum list carries Khylo's signature.");
         var expected = KhyloReleaseFeed.ChecksumFor(Encoding.UTF8.GetString(sumsBytes), fileName)
-            ?? throw new InvalidOperationException("The installer isn't in the release's checksum list, so Khylo won't install it.");
+            ?? throw new InvalidOperationException("The download isn't in the release's checksum list, so Khylo won't install it.");
 
-        // With enough rights, everything for this update stays in a folder only the system and administrators can open, made
-        // that way from the start. Without them (a limited account), it waits in the stage folder for the update helper.
-        var direct = Environment.IsPrivilegedProcess;
-        var work = direct ? WindowsUpdate.CreatePrivateWorkFolder(_logger) : UpdateHelper.PrepareStageFolder(_paths.CachePath);
+        // With enough rights on Windows, everything for this update stays in a folder only the system and administrators can open,
+        // made that way from the start. Without them (a limited account), and always on Linux and a Mac, it waits in the stage
+        // folder for the update helper.
+        var direct = OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess;
+        string work;
+        if (OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess)
+        {
+            work = WindowsUpdate.CreatePrivateWorkFolder(_logger);
+        }
+        else
+        {
+            work = UpdateHelper.PrepareStageFolder(_paths.CachePath);
+        }
+
         var setup = Path.Combine(work, fileName);
 
         _stage = "Downloading";
@@ -453,7 +466,7 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
         AddLog("The download matches its checksum.");
         var port = _config.GetNetworkConfiguration().InternalHttpPort;
         await _activity.CreateAsync(new ActivityLog($"Khylo is updating to {build} ({startedBy})", "KhyloUpdate", Guid.Empty)).ConfigureAwait(false);
-        if (direct)
+        if (direct && OperatingSystem.IsWindows())
         {
             var installDir = WindowsUpdate.InstalledFolder() ?? throw new InvalidOperationException("Khylo's folder wasn't found.");
             Save();
@@ -627,7 +640,7 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
         }
         else if (_state.PendingAt is { } at && DateTime.UtcNow - at > _pendingGiveUp)
         {
-            FinishWith($"The update to {wanted} didn't finish, so Khylo is still on {_current}. You can run the installer from the release page yourself.");
+            FinishWith($"The update to {wanted} didn't finish, so Khylo is still on {_current}. You can install it from the release page yourself.");
         }
     }
 

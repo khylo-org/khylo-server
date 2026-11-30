@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Khylo.Controller.Library;
 using Khylo.Controller.Session;
 using Khylo.Controller.SyncPlay;
@@ -100,6 +102,7 @@ namespace Khylo.Server.Core.SyncPlay
             _libraryManager = libraryManager;
             _logger = loggerFactory.CreateLogger<SyncPlayManager>();
             _sessionManager.SessionEnded += OnSessionEnded;
+            _sessionManager.SessionConnectionLost += OnSessionConnectionLost;
             _groupWaitTimer = new Timer(_ => OnGroupWaitTimerTick(), null, Timeout.Infinite, Timeout.Infinite);
         }
 
@@ -108,6 +111,19 @@ namespace Khylo.Server.Core.SyncPlay
         /// </summary>
         /// <value>The group-wait timeout.</value>
         internal long GroupWaitTimeout { get; init; } = Group.DefaultGroupWaitTimeout;
+
+        /// <summary>
+        /// Gets how long a session whose connection dropped may take to come back before it leaves its group.
+        /// </summary>
+        /// <value>The time a dropped session keeps its place in a group.</value>
+        internal TimeSpan ConnectionLostGrace { get; init; } = TimeSpan.FromSeconds(15);
+
+        /// <summary>
+        /// Says whether a session is in a group.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns>True when the session is a member of a group.</returns>
+        internal bool IsInGroup(SessionInfo session) => _sessionToGroupMap.ContainsKey(session.Id);
 
         /// <inheritdoc />
         public void Dispose()
@@ -406,6 +422,7 @@ namespace Khylo.Server.Core.SyncPlay
             }
 
             _sessionManager.SessionEnded -= OnSessionEnded;
+            _sessionManager.SessionConnectionLost -= OnSessionConnectionLost;
 
             lock (_groupsLock)
             {
@@ -460,6 +477,52 @@ namespace Khylo.Server.Core.SyncPlay
             {
                 var leaveGroupRequest = new LeaveGroupRequest();
                 LeaveGroup(session, leaveGroupRequest, CancellationToken.None);
+            }
+        }
+
+        private void OnSessionConnectionLost(object sender, SessionEventArgs e)
+        {
+            var session = e.SessionInfo;
+            if (session is null || !_sessionToGroupMap.ContainsKey(session.Id))
+            {
+                return;
+            }
+
+            _ = LeaveGroupIfStillGoneAsync(session);
+        }
+
+        // A device whose connection dropped (a TV switched off, Wi-Fi gone) keeps its session for a while, so Mirror can
+        // find it again, but in a group everyone else would wait for it on every pause, seek and buffer. So it leaves the
+        // group if it hasn't come back within ConnectionLostGrace; one that reconnects in time keeps its place.
+        private async Task LeaveGroupIfStillGoneAsync(SessionInfo session)
+        {
+            try
+            {
+                await Task.Delay(ConnectionLostGrace).ConfigureAwait(false);
+                if (_disposed || HasLiveConnection(session) || !_sessionToGroupMap.ContainsKey(session.Id))
+                {
+                    return;
+                }
+
+                _logger.LogInformation("Session {SessionId} lost its connection, removing it from its SyncPlay group.", session.Id);
+                LeaveGroup(session, new LeaveGroupRequest(), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error removing session {SessionId} from its SyncPlay group after its connection was lost.", session.Id);
+            }
+        }
+
+        private static bool HasLiveConnection(SessionInfo session)
+        {
+            try
+            {
+                return session.SessionControllers.Any(controller => controller.IsSessionActive);
+            }
+            catch (ObjectDisposedException)
+            {
+                // A controller that has been disposed belongs to a session that has ended
+                return false;
             }
         }
 

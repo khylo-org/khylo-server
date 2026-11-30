@@ -165,6 +165,9 @@ namespace Khylo.Server.Core.Session
         /// <inheritdoc />
         public event EventHandler<SessionEventArgs> SessionControllerConnected;
 
+        /// <inheritdoc />
+        public event EventHandler<SessionEventArgs> SessionConnectionLost;
+
         /// <summary>
         /// Gets all connections.
         /// </summary>
@@ -325,6 +328,16 @@ namespace Khylo.Server.Core.Session
             {
                 return;
             }
+
+            // Told at once, so what can't wait for the grace period below (a watch-together group) doesn't hold on to the device
+            EventHelper.QueueEventIfNotNull(
+                SessionConnectionLost,
+                this,
+                new SessionEventArgs
+                {
+                    SessionInfo = session
+                },
+                _logger);
 
             // A phone or TV's connection can drop and come straight back. Ending the session at once gave the device a new id each
             // time, so an id an app had just listed (Mirror, Handoff) was already gone when it was used ("that device isn't online").

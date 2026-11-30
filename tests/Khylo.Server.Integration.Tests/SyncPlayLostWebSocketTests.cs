@@ -65,9 +65,9 @@ public sealed class SyncPlayLostWebSocketTests : IClassFixture<KhyloApplicationF
         var groupCount = await WaitForGroupCountAsync(client, 0, TimeSpan.FromSeconds(45), cancellationToken);
         Assert.True(
             groupCount == 0,
-            $"SyncPlay group still listed {groupCount} group(s) after the WebSocket was lost: "
-            + "the keep-alive watchdog removed the socket from its watchlist without closing "
-            + "the session, leaving a zombie participant in the group (SessionWebSocketListener).");
+            $"SyncPlay group still listed {groupCount} group(s) after the WebSocket was lost: the lost connection "
+            + "must take the session out of its group within the SyncPlay grace (15 s), not only when the session "
+            + "ends after its two-minute grace (SessionManager.SessionConnectionLost, SyncPlayManager).");
     }
 
     private static async Task DrainAsync(WebSocket webSocket, CancellationToken cancellationToken)

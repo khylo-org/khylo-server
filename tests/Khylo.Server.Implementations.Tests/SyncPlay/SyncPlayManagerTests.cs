@@ -7,6 +7,7 @@ using Khylo.Controller.Session;
 using Khylo.Controller.SyncPlay.PlaybackRequests;
 using Khylo.Controller.SyncPlay.Requests;
 using Khylo.Database.Implementations.Entities;
+using Khylo.Model.Session;
 using Khylo.Model.SyncPlay;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -82,11 +83,76 @@ public class SyncPlayManagerTests
             await harness.WaitForState(harness.Session, info.GroupId, GroupStateType.Playing));
     }
 
+    [Fact]
+    public async Task ConnectionLost_DeviceDoesNotComeBack_LeavesTheGroup()
+    {
+        var harness = new ManagerHarness(connectionLostGrace: TimeSpan.FromMilliseconds(100));
+        var tv = harness.CreateSession("tv");
+        var connection = new FakeController { IsSessionActive = true };
+        tv.AddController(connection);
+
+        var info = harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+        harness.Manager.JoinGroup(tv, new JoinGroupRequest(info.GroupId), CancellationToken.None);
+        Assert.True(harness.Manager.IsInGroup(tv));
+
+        // The TV is switched off: its connection is gone, and it doesn't come back
+        connection.IsSessionActive = false;
+        harness.RaiseConnectionLost(tv);
+
+        Assert.True(await harness.WaitUntil(() => !harness.Manager.IsInGroup(tv)));
+        Assert.True(harness.Manager.IsInGroup(harness.Session));
+    }
+
+    [Fact]
+    public async Task ConnectionLost_DeviceComesBackInTime_KeepsItsPlace()
+    {
+        var harness = new ManagerHarness(connectionLostGrace: TimeSpan.FromMilliseconds(300));
+        var tv = harness.CreateSession("tv");
+        var connection = new FakeController { IsSessionActive = true };
+        tv.AddController(connection);
+
+        var info = harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+        harness.Manager.JoinGroup(tv, new JoinGroupRequest(info.GroupId), CancellationToken.None);
+
+        // A short Wi-Fi blip: the connection drops and is back before the grace period is over
+        connection.IsSessionActive = false;
+        harness.RaiseConnectionLost(tv);
+        connection.IsSessionActive = true;
+
+        await Task.Delay(600, TestContext.Current.CancellationToken);
+        Assert.True(harness.Manager.IsInGroup(tv));
+    }
+
+    [Fact]
+    public async Task ConnectionLost_LastMemberGone_RemovesTheEmptyGroup()
+    {
+        var harness = new ManagerHarness(connectionLostGrace: TimeSpan.FromMilliseconds(100));
+        var connection = new FakeController { IsSessionActive = true };
+        harness.Session.AddController(connection);
+
+        harness.Manager.NewGroup(harness.Session, new NewGroupRequest("group"), CancellationToken.None);
+
+        connection.IsSessionActive = false;
+        harness.RaiseConnectionLost(harness.Session);
+
+        Assert.True(await harness.WaitUntil(() => harness.Manager.ListGroups(harness.Session, new ListGroupsRequest()).Count == 0));
+    }
+
+    private sealed class FakeController : ISessionController
+    {
+        public bool IsSessionActive { get; set; }
+
+        public bool SupportsMediaControl => IsSessionActive;
+
+        public Task SendMessage<T>(SessionMessageType name, Guid messageId, T data, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
     private sealed class ManagerHarness
     {
         private readonly Mock<ISessionManager> _sessionManager = new();
 
-        public ManagerHarness(long? groupWaitTimeout = null)
+        public ManagerHarness(long? groupWaitTimeout = null, TimeSpan? connectionLostGrace = null)
         {
             var userManager = new Mock<IUserManager>();
             var libraryManager = new Mock<ILibraryManager>();
@@ -112,7 +178,8 @@ public class SyncPlayManagerTests
                 _sessionManager.Object,
                 libraryManager.Object)
             {
-                GroupWaitTimeout = groupWaitTimeout ?? SyncPlayGroup.DefaultGroupWaitTimeout
+                GroupWaitTimeout = groupWaitTimeout ?? SyncPlayGroup.DefaultGroupWaitTimeout,
+                ConnectionLostGrace = connectionLostGrace ?? TimeSpan.FromSeconds(15)
             };
 
             Session = CreateSession("session-1");
@@ -132,6 +199,20 @@ public class SyncPlayManagerTests
                 UserId = User.Id,
                 UserName = User.Username
             };
+        }
+
+        public void RaiseConnectionLost(SessionInfo session)
+            => _sessionManager.Raise(m => m.SessionConnectionLost += null, new SessionEventArgs { SessionInfo = session });
+
+        public async Task<bool> WaitUntil(Func<bool> condition)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (!condition() && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            }
+
+            return condition();
         }
 
         public async Task<GroupStateType> WaitForState(SessionInfo session, Guid groupId, GroupStateType expected)

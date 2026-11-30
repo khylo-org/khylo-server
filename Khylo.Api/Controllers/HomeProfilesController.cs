@@ -18,6 +18,7 @@ using Khylo.Data.Enums;
 using Khylo.Database.Implementations.Entities;
 using Khylo.Database.Implementations.Enums;
 using Khylo.Model.Globalization;
+using Khylo.Model.Users;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -28,7 +29,7 @@ namespace Khylo.Api.Controllers;
 /// Home profiles: a household's own profiles (like a family's on a streaming service). Anyone
 /// signed in to a profile can switch to another profile in the same household without a password;
 /// a PIN can protect a profile, and an administrator's profile always needs one. Users the server is shared with outside the home are never part
-/// of a household, so they never see or reach these profiles.
+/// of a household, so they never see or reach these profiles. An administrator account that only manages the server is never one of them.
 /// </summary>
 [Route("Khylo/HomeProfiles")]
 [Authorize]
@@ -77,7 +78,7 @@ public class HomeProfilesController : BaseKhyloApiController
 
         var profiles = _store.GetMembers(ownerId)
             .Select(id => _userManager.GetUserById(id))
-            .Where(user => user is not null)
+            .Where(user => user is not null && (user.Id.Equals(callerId) || !AdminOnlyAccount.Is(user)))
             .Select(user => new HomeProfileDto
             {
                 Id = user!.Id,
@@ -89,6 +90,7 @@ public class HomeProfilesController : BaseKhyloApiController
                 IsKids = IsKids(user),
                 RatingLimit = IsKids(user) ? DescribeLimit(levels, user.MaxParentalRatingScore!.Value) : null,
                 NeedsGrownUp = !user.Id.Equals(callerId) && !_store.HasPin(user.Id) && NeedsPinToEnter(caller, user),
+                CanEditLimits = !user.Id.Equals(callerId) && IsKids(user) && caller is not null && CanAddProfiles(caller),
             })
             .ToList();
 
@@ -197,17 +199,7 @@ public class HomeProfilesController : BaseKhyloApiController
 
         // A profile can never see more than the person adding it
         var callerPolicy = _userManager.GetUserDto(caller).Policy;
-        var libraries = _libraryManager.GetUserRootFolder().Children
-            .Where(i => !i.IsHidden && _libraryManager.GetLibraryOptions(i).Enabled)
-            .Where(i => callerPolicy.IsAdministrator || callerPolicy.EnableAllFolders || callerPolicy.EnabledFolders.Contains(i.Id))
-            .OrderBy(i => i.SortName)
-            .Select(i => new KidsLibraryDto
-            {
-                Id = i.Id,
-                Name = i.Name,
-                CollectionType = (i as CollectionFolder)?.CollectionType?.ToString().ToLowerInvariant(),
-            })
-            .ToList();
+        var libraries = OwnerLibraries(callerPolicy);
 
         var maxScore = callerPolicy.IsAdministrator ? null : callerPolicy.MaxParentalRating;
         return new KidsOptionsDto
@@ -237,6 +229,11 @@ public class HomeProfilesController : BaseKhyloApiController
         if (!_store.GetMembers(ownerId).Contains(profileId) || _userManager.GetUserById(profileId) is null)
         {
             return Forbid();
+        }
+
+        if (!profileId.Equals(callerId) && AdminOnlyAccount.Is(_userManager.GetUserById(profileId)))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, "That account only manages the server. Sign in to it with its password.");
         }
 
         // A profile that can run the server, or a grown-up's profile reached from a kids profile, can only be entered
@@ -309,6 +306,83 @@ public class HomeProfilesController : BaseKhyloApiController
     }
 
     /// <summary>
+    /// Gets what a kids profile in the caller's own home is limited to.
+    /// </summary>
+    /// <param name="profileId">The kids profile.</param>
+    /// <response code="200">The limits.</response>
+    /// <response code="403">Only the household's owner can see and change them.</response>
+    /// <returns>What the profile may watch.</returns>
+    [HttpGet("{profileId}/KidsLimits")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public ActionResult<KidsLimitsDto> GetKidsLimits([FromRoute, Required] Guid profileId)
+    {
+        var caller = _userManager.GetUserById(User.GetUserId());
+        if (EditableKid(caller, profileId) is not { } kid)
+        {
+            return Forbid();
+        }
+
+        var policy = _userManager.GetUserDto(kid).Policy;
+        return new KidsLimitsDto
+        {
+            MaxParentalRating = policy.MaxParentalRating,
+            AllowUnrated = !policy.BlockUnratedItems.Contains(UnratedItem.Movie),
+            AllowLiveTv = policy.EnableLiveTvAccess,
+            Libraries = policy.EnableAllFolders
+                ? OwnerLibraries(_userManager.GetUserDto(caller!).Policy).Select(l => l.Id).ToList()
+                : policy.EnabledFolders,
+        };
+    }
+
+    /// <summary>
+    /// Changes what a kids profile in the caller's own home can watch: never more than the caller can.
+    /// </summary>
+    /// <param name="profileId">The kids profile.</param>
+    /// <param name="request">The new limits.</param>
+    /// <response code="204">Saved.</response>
+    /// <response code="400">No rating or no library was chosen.</response>
+    /// <response code="403">Only the household's owner can change them.</response>
+    /// <returns>No content.</returns>
+    [HttpPost("{profileId}/KidsLimits")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> SetKidsLimits([FromRoute, Required] Guid profileId, [FromBody, Required] KidsLimitsDto request)
+    {
+        var caller = _userManager.GetUserById(User.GetUserId());
+        if (EditableKid(caller, profileId) is not { } kid)
+        {
+            return Forbid();
+        }
+
+        if (request.MaxParentalRating is null)
+        {
+            return BadRequest("Choose which ratings this profile can watch.");
+        }
+
+        if (request.Libraries is not { Count: > 0 })
+        {
+            return BadRequest("Choose at least one library.");
+        }
+
+        // Back to what the owner may watch, then narrowed to what was chosen. Anything else an administrator set on the
+        // profile (blocked tags, viewing hours) stays as it is
+        var policy = _userManager.GetUserDto(kid).Policy;
+        var ownerPolicy = _userManager.GetUserDto(caller!).Policy;
+        var ownerIsAdmin = ownerPolicy.IsAdministrator;
+        policy.EnableAllFolders = ownerIsAdmin || ownerPolicy.EnableAllFolders;
+        policy.EnabledFolders = ownerIsAdmin ? [] : ownerPolicy.EnabledFolders;
+        policy.MaxParentalRating = ownerIsAdmin ? null : ownerPolicy.MaxParentalRating;
+        policy.BlockUnratedItems = ownerIsAdmin ? [] : ownerPolicy.BlockUnratedItems;
+        policy.EnableLiveTvAccess = ownerIsAdmin || ownerPolicy.EnableLiveTvAccess;
+        NarrowForKids(policy, request.MaxParentalRating, request.AllowUnrated, request.AllowLiveTv, request.Libraries);
+
+        await _userManager.UpdatePolicyAsync(kid.Id, policy).ConfigureAwait(false);
+        return NoContent();
+    }
+
+    /// <summary>
     /// Removes a profile (and its watch history). Only the household's owner can.
     /// </summary>
     /// <param name="profileId">The profile.</param>
@@ -331,7 +405,7 @@ public class HomeProfilesController : BaseKhyloApiController
         return NoContent();
     }
 
-    // Kids profiles are marked when they're made; their limits only an administrator can change
+    // Kids profiles are marked when they're made; the home's owner or an administrator can change their limits
     private bool IsKids(User? user) => user is not null && _store.IsKids(user.Id);
 
     // Whether getting into a profile must be protected by its PIN: it is an administrator's (read from the account, since an
@@ -339,11 +413,65 @@ public class HomeProfilesController : BaseKhyloApiController
     private bool NeedsPinToEnter(User? caller, User? target)
         => target is not null && (target.HasPermission(PermissionKind.IsAdministrator) || (IsKids(caller) && !IsKids(target)));
 
-    // The owner of their own home (not a profile in someone else's) who is an admin, or whom the
-    // server lets add profiles
+    // The owner of their own home (not a profile in someone else's) who is an admin, or whom the server lets add
+    // profiles. An account that only manages the server has no home, or its profiles could switch into it
     private bool CanAddProfiles(User user)
-        => _store.GetOwner(user.Id).Equals(user.Id)
+        => !AdminOnlyAccount.Is(user)
+            && _store.GetOwner(user.Id).Equals(user.Id)
             && (user.HasPermission(PermissionKind.IsAdministrator) || _store.MayAddProfiles(user.Id));
+
+    // The kids profile in the caller's own home that they may change; null when they may not
+    private User? EditableKid(User? caller, Guid profileId)
+        => caller is not null
+            && CanAddProfiles(caller)
+            && !profileId.Equals(caller.Id)
+            && _store.GetMembers(caller.Id).Contains(profileId)
+            && _store.IsKids(profileId)
+                ? _userManager.GetUserById(profileId)
+                : null;
+
+    // The libraries someone can hand on to a profile: the ones they can see themselves
+    private List<KidsLibraryDto> OwnerLibraries(UserPolicy ownerPolicy)
+        => _libraryManager.GetUserRootFolder().Children
+            .Where(i => !i.IsHidden && _libraryManager.GetLibraryOptions(i).Enabled)
+            .Where(i => ownerPolicy.IsAdministrator || ownerPolicy.EnableAllFolders || ownerPolicy.EnabledFolders.Contains(i.Id))
+            .OrderBy(i => i.SortName)
+            .Select(i => new KidsLibraryDto
+            {
+                Id = i.Id,
+                Name = i.Name,
+                CollectionType = (i as CollectionFolder)?.CollectionType?.ToString().ToLowerInvariant(),
+            })
+            .ToList();
+
+    // Narrows what the policy already allows to what the parent chose for a kids profile
+    private static void NarrowForKids(UserPolicy policy, int? maxRating, bool allowUnrated, bool allowLiveTv, IReadOnlyList<Guid>? libraries)
+    {
+        // The chosen rating, but never above what the owner may watch
+        policy.MaxParentalRating = policy.MaxParentalRating is int ownerMax && maxRating is int chosen
+            ? Math.Min(ownerMax, chosen)
+            : maxRating ?? policy.MaxParentalRating;
+        policy.MaxParentalSubRating = null;
+
+        // NR: unrated movies, shows and videos stay hidden unless the parent allows them
+        if (!allowUnrated)
+        {
+            policy.BlockUnratedItems = policy.BlockUnratedItems
+                .Union([UnratedItem.Movie, UnratedItem.Trailer, UnratedItem.Series, UnratedItem.ChannelContent, UnratedItem.LiveTvProgram, UnratedItem.LiveTvChannel, UnratedItem.Other])
+                .ToArray();
+        }
+
+        policy.EnableLiveTvAccess = policy.EnableLiveTvAccess && allowLiveTv;
+        policy.EnableCollectionManagement = false;
+        policy.EnableSubtitleManagement = false;
+
+        if (libraries is { Count: > 0 })
+        {
+            var allowed = policy.EnableAllFolders ? libraries : libraries.Where(policy.EnabledFolders.Contains).ToList();
+            policy.EnableAllFolders = false;
+            policy.EnabledFolders = allowed.ToArray();
+        }
+    }
 
     private int ProfileLimit(User owner)
         => owner.HasPermission(PermissionKind.IsAdministrator) ? MaxProfilesForAdmins : _store.GetSettings().MaxProfilesPerHome;
@@ -422,30 +550,7 @@ public class HomeProfilesController : BaseKhyloApiController
 
         if (request.IsKids)
         {
-            // The chosen rating, but never above what the owner may watch
-            policy.MaxParentalRating = policy.MaxParentalRating is int ownerMax && request.MaxParentalRating is int chosen
-                ? Math.Min(ownerMax, chosen)
-                : request.MaxParentalRating ?? policy.MaxParentalRating;
-            policy.MaxParentalSubRating = null;
-
-            // NR: unrated movies, shows and videos stay hidden unless the parent allows them
-            if (!request.AllowUnrated)
-            {
-                policy.BlockUnratedItems = policy.BlockUnratedItems
-                    .Union([UnratedItem.Movie, UnratedItem.Trailer, UnratedItem.Series, UnratedItem.ChannelContent, UnratedItem.LiveTvProgram, UnratedItem.LiveTvChannel, UnratedItem.Other])
-                    .ToArray();
-            }
-
-            policy.EnableLiveTvAccess = policy.EnableLiveTvAccess && request.AllowLiveTv;
-            policy.EnableCollectionManagement = false;
-            policy.EnableSubtitleManagement = false;
-
-            if (request.Libraries is { Count: > 0 } libraries)
-            {
-                var allowed = policy.EnableAllFolders ? libraries : libraries.Where(policy.EnabledFolders.Contains).ToList();
-                policy.EnableAllFolders = false;
-                policy.EnabledFolders = allowed.ToArray();
-            }
+            NarrowForKids(policy, request.MaxParentalRating, request.AllowUnrated, request.AllowLiveTv, request.Libraries);
         }
 
         await _userManager.UpdatePolicyAsync(profileId, policy).ConfigureAwait(false);

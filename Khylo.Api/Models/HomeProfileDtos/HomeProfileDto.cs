@@ -52,4 +52,9 @@ public class HomeProfileDto
     /// profile until a grown-up gives it a PIN.
     /// </summary>
     public bool NeedsGrownUp { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the caller can change what this kids profile may watch.
+    /// </summary>
+    public bool CanEditLimits { get; set; }
 }

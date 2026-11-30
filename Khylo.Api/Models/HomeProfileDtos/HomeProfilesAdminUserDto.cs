@@ -24,6 +24,11 @@ public class HomeProfilesAdminUserDto
     public bool IsAdministrator { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether this administrator account only manages the server, so it has no home of its own.
+    /// </summary>
+    public bool ManagesServerOnly { get; set; }
+
+    /// <summary>
     /// Gets or sets the admin's choice for this user: true, false, or null to follow the server default.
     /// </summary>
     public bool? Allowed { get; set; }
