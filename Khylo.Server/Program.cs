@@ -14,6 +14,7 @@ using Khylo.Controller;
 using Khylo.Database.Implementations;
 using Khylo.Server.Core;
 using Khylo.Server.Core.Configuration;
+using Khylo.Server.Core.PasswordReset;
 using Khylo.Server.Core.Security;
 using Khylo.Server.Core.Serialization;
 using Khylo.Server.Core.Updates;
@@ -87,6 +88,14 @@ namespace Khylo.Server
                 var access = Khylo.Controller.IO.KhyloFolderAccess.RunFromArguments(args);
                 var update = UpdateHelper.RunFromArguments(args);
                 Environment.ExitCode = update != 0 ? update : access;
+                return Task.CompletedTask;
+            }
+
+            // The Start menu's "Show password reset PIN": shows the PIN from the data folder (asking Windows for an administrator),
+            // then ends without starting a server
+            if (args.Length > 0 && string.Equals(args[0], ResetPinViewer.Argument, StringComparison.Ordinal))
+            {
+                Environment.ExitCode = ResetPinViewer.Run(args);
                 return Task.CompletedTask;
             }
 

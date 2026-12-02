@@ -4,4 +4,4 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("26.0.0")]
 
 // The Khylo build number every app shows; scripts/release.sh writes it
-[assembly: AssemblyMetadata("KhyloBuild", "DEV-V26.11.30.02")]
+[assembly: AssemblyMetadata("KhyloBuild", "DEV-V26.12.02.01")]

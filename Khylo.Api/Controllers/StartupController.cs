@@ -98,6 +98,21 @@ public class StartupController : BaseKhyloApiController
     }
 
     /// <summary>
+    /// Gets whether remote access is on, so setup shows the saved choice when someone goes back to that step.
+    /// </summary>
+    /// <response code="200">The saved choice.</response>
+    /// <returns>The remote access setting.</returns>
+    [HttpGet("RemoteAccess")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<StartupRemoteAccessDto> GetRemoteAccess()
+    {
+        return new StartupRemoteAccessDto
+        {
+            EnableRemoteAccess = _config.GetNetworkConfiguration().EnableRemoteAccess
+        };
+    }
+
+    /// <summary>
     /// Sets remote access and UPnP.
     /// </summary>
     /// <param name="startupRemoteAccessDto">The startup remote access dto.</param>
@@ -130,7 +145,8 @@ public class StartupController : BaseKhyloApiController
         var user = _userManager.GetFirstUser() ?? throw new InvalidOperationException("No user exists after initialization.");
         return new StartupUserDto
         {
-            Name = user.Username
+            Name = user.Username,
+            HasPassword = !string.IsNullOrEmpty(user.Password)
         };
     }
 

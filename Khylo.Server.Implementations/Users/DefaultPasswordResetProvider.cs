@@ -21,7 +21,7 @@ namespace Khylo.Server.Implementations.Users
     /// </summary>
     public class DefaultPasswordResetProvider : IPasswordResetProvider
     {
-        private const string BaseResetFileName = "passwordreset";
+        private const string BaseResetFileName = PasswordResetPin.FilePrefix;
 
         private readonly IApplicationHost _appHost;
 
@@ -66,10 +66,7 @@ namespace Khylo.Server.Implementations.Users
                 {
                     File.Delete(resetFile);
                 }
-                else if (string.Equals(
-                    spr.Pin.Replace("-", string.Empty, StringComparison.Ordinal),
-                    pin.Replace("-", string.Empty, StringComparison.Ordinal),
-                    StringComparison.Ordinal))
+                else if (PasswordResetPin.Matches(spr.Pin, pin))
                 {
                     var resetUser = userManager.GetUserByName(spr.UserName)
                         ?? throw new ResourceNotFoundException($"User with a username of {spr.UserName} not found");

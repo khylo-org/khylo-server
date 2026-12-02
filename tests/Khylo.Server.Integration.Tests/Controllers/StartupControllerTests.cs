@@ -66,6 +66,26 @@ namespace Khylo.Server.Integration.Tests.Controllers
             Assert.NotNull(user.Name);
             Assert.NotEmpty(user.Name);
             Assert.Null(user.Password);
+            Assert.False(user.HasPassword);
+        }
+
+        [Fact]
+        [Priority(-2)]
+        public async Task RemoteAccess_SavedChoice_ReadBack()
+        {
+            var client = _factory.CreateClient();
+
+            // Going back to the remote access step shows what was saved, not the page's default
+            foreach (var enabled in new[] { false, true })
+            {
+                using var postResponse = await client.PostAsJsonAsync("/Startup/RemoteAccess", new StartupRemoteAccessDto { EnableRemoteAccess = enabled }, _jsonOptions, TestContext.Current.CancellationToken);
+                Assert.Equal(HttpStatusCode.NoContent, postResponse.StatusCode);
+
+                using var getResponse = await client.GetAsync("/Startup/RemoteAccess", TestContext.Current.CancellationToken);
+                Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+                var saved = await getResponse.Content.ReadFromJsonAsync<StartupRemoteAccessDto>(_jsonOptions, TestContext.Current.CancellationToken);
+                Assert.Equal(enabled, saved!.EnableRemoteAccess);
+            }
         }
 
         [Fact]
@@ -102,6 +122,9 @@ namespace Khylo.Server.Integration.Tests.Controllers
             Assert.NotNull(newUser);
             Assert.Equal(user.Name, newUser.Name);
             Assert.Null(newUser.Password);
+
+            // Going back to this step shows the account as set up (the password is never sent)
+            Assert.True(newUser.HasPassword);
         }
 
         [Fact]

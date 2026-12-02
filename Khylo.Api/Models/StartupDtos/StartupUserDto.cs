@@ -14,4 +14,10 @@ public class StartupUserDto
     /// Gets or sets the user's password.
     /// </summary>
     public string? Password { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the account already has a password, so setup shows it as done
+    /// when someone goes back to that step (the password itself is never sent).
+    /// </summary>
+    public bool HasPassword { get; set; }
 }
