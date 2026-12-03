@@ -96,6 +96,42 @@ internal static class WindowsUpdate
             : null;
     }
 
+    /// <summary>
+    /// Whether this install can update itself, and if not, what to tell the owner. Kept apart from the checks so it can be
+    /// tested anywhere.
+    /// <para>
+    /// A limited account (the default) installs nothing itself: the installer's update helper, which runs as the system,
+    /// installs for it after checking the update again (see <see cref="UpdateHelper"/>). So the question is only whether the
+    /// installer set that helper up, which it records where only an administrator can write. The folder the update is handed
+    /// over in is not part of the decision: it is made when an update is staged, and Khylo's cache cleanup removes it again
+    /// whenever it is empty.
+    /// </para>
+    /// </summary>
+    /// <param name="realBuild">Whether this is a released build.</param>
+    /// <param name="setUpByInstaller">Whether it runs from the folder the installer recorded.</param>
+    /// <param name="privileged">Whether Khylo runs with an administrator's or the system's rights.</param>
+    /// <param name="helperInstalled">Whether the installer set up the update helper.</param>
+    /// <returns>Whether it can update itself, and why not.</returns>
+    internal static (bool Can, string? Why) Decide(bool realBuild, bool setUpByInstaller, bool privileged, bool helperInstalled)
+    {
+        if (!realBuild)
+        {
+            return (false, "This is a development copy of Khylo, so it doesn't update itself.");
+        }
+
+        if (!setUpByInstaller)
+        {
+            return (false, "Khylo can only update itself when it was set up with the Windows installer.");
+        }
+
+        if (!privileged && !helperInstalled)
+        {
+            return (false, "This Khylo was installed without its update helper, so it can't install updates itself. Install the new version once with the installer from the release page; after that it updates itself.");
+        }
+
+        return (true, null);
+    }
+
     // Whether the installer set up the update helper (written to the registry by the installer, which only an administrator can change)
     internal static bool HelperInstalled()
     {

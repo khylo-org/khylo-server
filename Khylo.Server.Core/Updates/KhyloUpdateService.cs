@@ -326,28 +326,8 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
             return UnixUpdate.Decide(UnixUpdate.InContainer(), IsRealBuild, kind, UnixUpdate.HelperInstalled(kind));
         }
 
-        if (!IsRealBuild)
-        {
-            return (false, "This is a development copy of Khylo, so it doesn't update itself.");
-        }
-
-        if (WindowsUpdate.InstalledFolder() is null)
-        {
-            return (false, "Khylo can only update itself when it was set up with the Windows installer.");
-        }
-
-        if (!Environment.IsPrivilegedProcess)
-        {
-            // Khylo itself can't install anything, but the installer's update helper (a task that runs as the system) can
-            if (WindowsUpdate.HelperInstalled() && Directory.Exists(UpdateHelper.StageFolder(_paths.CachePath)))
-            {
-                return (true, null);
-            }
-
-            return (false, "Khylo is running as a limited Windows account, and Windows wants your permission to update. Download the new installer from the release page.");
-        }
-
-        return (true, null);
+        // A limited account installs through the installer's update helper (a task that runs as the system)
+        return WindowsUpdate.Decide(IsRealBuild, WindowsUpdate.InstalledFolder() is not null, Environment.IsPrivilegedProcess, WindowsUpdate.HelperInstalled());
     }
 
     private async Task PrepareAndHandOverAsync(string build, string startedBy, CancellationToken cancellationToken)
