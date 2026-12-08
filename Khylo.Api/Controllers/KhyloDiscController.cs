@@ -78,6 +78,7 @@ public class KhyloDiscController : BaseKhyloApiController
         {
             IsScrambled = disc.IsScrambled,
             HasMenuImage = disc.MenuVobs.Count > 0,
+            HasOriginalMenu = !disc.IsScrambled && disc.HasMenus,
             MainTitle = main.Number,
             Titles = disc.Titles
                 .Where(t => t.Number == main.Number || t.Seconds >= 60)
@@ -175,6 +176,152 @@ public class KhyloDiscController : BaseKhyloApiController
         Response.Headers.CacheControl = "private, max-age=86400";
         return PhysicalFile(cache, "image/jpeg");
     }
+
+    /// <summary>
+    /// Starts the disc's own menu. The server plays the disc's part; the app shows the video, moves the highlight and
+    /// says which button was pressed.
+    /// </summary>
+    /// <param name="itemId">The disc's item.</param>
+    /// <param name="language">The two-letter language wanted, for discs with menus in several.</param>
+    /// <response code="200">The menu to show.</response>
+    /// <response code="404">Not a disc, or it has no menu that works.</response>
+    /// <returns>The menu.</returns>
+    [HttpPost("{itemId:guid}/Menu/Start")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<DvdMenuStep> StartMenu([FromRoute, Required] Guid itemId, [FromQuery] string? language = null)
+    {
+        var step = OpenDisc(itemId) is { } disc ? DvdMenuPlayer.Start(disc, language) : null;
+        return step is null ? NotFound() : step;
+    }
+
+    /// <summary>
+    /// Presses a button in the disc's own menu.
+    /// </summary>
+    /// <param name="itemId">The disc's item.</param>
+    /// <param name="request">The button.</param>
+    /// <response code="200">What follows.</response>
+    /// <response code="204">The disc stops.</response>
+    /// <response code="404">Not a disc.</response>
+    /// <returns>What to show or play.</returns>
+    [HttpPost("{itemId:guid}/Menu/Press")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<DvdMenuStep> PressMenuButton([FromRoute, Required] Guid itemId, [FromBody, Required] DiscMenuRequest request)
+        => Answer(itemId, disc => DvdMenuPlayer.Press(disc, request.State, request.Page, request.Button));
+
+    /// <summary>
+    /// Goes on when a piece of the disc's own menu, or something it played, has ended.
+    /// </summary>
+    /// <param name="itemId">The disc's item.</param>
+    /// <param name="request">The state.</param>
+    /// <response code="200">What follows.</response>
+    /// <response code="204">The disc stops.</response>
+    /// <response code="404">Not a disc.</response>
+    /// <returns>What to show or play.</returns>
+    [HttpPost("{itemId:guid}/Menu/Next")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<DvdMenuStep> NextMenu([FromRoute, Required] Guid itemId, [FromBody, Required] DiscMenuRequest request)
+        => Answer(itemId, disc => DvdMenuPlayer.Next(disc, request.State));
+
+    /// <summary>
+    /// Opens the disc's main menu from anywhere in its menus.
+    /// </summary>
+    /// <param name="itemId">The disc's item.</param>
+    /// <param name="request">The state.</param>
+    /// <response code="200">The main menu.</response>
+    /// <response code="204">There is no main menu.</response>
+    /// <response code="404">Not a disc.</response>
+    /// <returns>What to show.</returns>
+    [HttpPost("{itemId:guid}/Menu/Root")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<DvdMenuStep> RootMenu([FromRoute, Required] Guid itemId, [FromBody, Required] DiscMenuRequest request)
+        => Answer(itemId, disc => DvdMenuPlayer.Root(disc, request.State));
+
+    /// <summary>
+    /// Gets the picture that goes over the disc's own menu, with a button highlighted.
+    /// </summary>
+    /// <param name="itemId">The disc's item.</param>
+    /// <param name="cell">The piece of menu video.</param>
+    /// <param name="page">The page of buttons, from 0.</param>
+    /// <param name="button">The button, from 1 (0 for none).</param>
+    /// <param name="pressed">Whether the button is being pressed.</param>
+    /// <response code="200">A see-through PNG the size of the menu.</response>
+    /// <response code="404">No such menu.</response>
+    /// <returns>The picture.</returns>
+    [HttpGet("{itemId:guid}/Menu/Overlay")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult GetMenuOverlay(
+        [FromRoute, Required] Guid itemId,
+        [FromQuery, Required] string cell,
+        [FromQuery] int page = 0,
+        [FromQuery] int button = 0,
+        [FromQuery] bool pressed = false)
+    {
+        var picture = OpenDisc(itemId) is { } disc ? DvdMenuPlayer.GetOverlay(disc, cell, page, button, pressed) : null;
+        if (picture is null)
+        {
+            return NotFound();
+        }
+
+        Response.Headers.CacheControl = "private, max-age=86400";
+        return File(picture, "image/png");
+    }
+
+    /// <summary>
+    /// Gets a piece of the disc's own menu: its picture, or its video with sound.
+    /// </summary>
+    /// <param name="itemId">The disc's item.</param>
+    /// <param name="cell">The piece of menu video.</param>
+    /// <param name="still">True for just the picture.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    /// <response code="200">A JPEG picture or an MP4 video.</response>
+    /// <response code="404">No such menu, or it couldn't be made.</response>
+    /// <returns>The picture or video.</returns>
+    [HttpGet("{itemId:guid}/Menu/Video")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> GetMenuVideo(
+        [FromRoute, Required] Guid itemId,
+        [FromQuery, Required] string cell,
+        [FromQuery] bool still = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (FindDisc(itemId) is not { } video || OpenDisc(itemId) is not { } disc)
+        {
+            return NotFound();
+        }
+
+        var key = DvdPlayback.CacheKey(new MediaSourceInfo { Id = video.Id.ToString("N", CultureInfo.InvariantCulture), Path = video.Path });
+        var file = await DvdMenuVideo.GetAsync(_mediaEncoder.EncoderPath, Path.Combine(_paths.CachePath, "khylo-disc"), key, disc, cell, still, cancellationToken).ConfigureAwait(false);
+        if (file is null)
+        {
+            return NotFound();
+        }
+
+        Response.Headers.CacheControl = "private, max-age=86400";
+        return PhysicalFile(file, still ? "image/jpeg" : "video/mp4", true);
+    }
+
+    private ActionResult<DvdMenuStep> Answer(Guid itemId, Func<DvdDisc, DvdMenuStep?> act)
+    {
+        if (OpenDisc(itemId) is not { } disc)
+        {
+            return NotFound();
+        }
+
+        var step = act(disc);
+        return step is null ? NoContent() : step;
+    }
+
+    private DvdDisc? OpenDisc(Guid itemId)
+        => FindDisc(itemId) is { } video && DvdDisc.TryOpen(video.Path) is { IsScrambled: false } disc ? disc : null;
 
     private Video? FindDisc(Guid itemId)
     {

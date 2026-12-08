@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using Khylo.Controller.Dvd;
 using Khylo.Controller.Library;
 using Khylo.Controller.LiveTv;
 using Khylo.Controller.Persistence;
@@ -251,6 +252,9 @@ namespace Khylo.Controller.Entities
         /// <value>The type of the media.</value>
         [JsonIgnore]
         public override MediaType MediaType => MediaType.Video;
+
+        /// <inheritdoc />
+        public override bool RequiresRefresh() => base.RequiresRefresh() || DvdPlayback.NeedsNewInfo(this);
 
         private int GetMediaSourceCount(HashSet<Guid> callstack = null)
         {

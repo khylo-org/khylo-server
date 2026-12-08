@@ -332,9 +332,9 @@ public class DynamicHlsHelper
             AppendPlaylist(builder, state, variantUrl, newBitrate, subtitleGroup);
         }
 
-        if (!isLiveStream && (state.VideoRequest?.EnableTrickplay ?? false))
+        // An extra on a disc has an id of its own kind, and no previews
+        if (!isLiveStream && (state.VideoRequest?.EnableTrickplay ?? false) && Guid.TryParse(state.Request.MediaSourceId, out var sourceId))
         {
-            var sourceId = Guid.Parse(state.Request.MediaSourceId);
             var trickplayResolutions = await _trickplayManager.GetTrickplayResolutions(sourceId).ConfigureAwait(false);
             AddTrickplay(state, trickplayResolutions, builder, _httpContextAccessor.HttpContext.User);
         }

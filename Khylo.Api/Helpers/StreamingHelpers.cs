@@ -138,7 +138,7 @@ public static class StreamingHelpers
                     ? mediaSources[0]
                     : mediaSources.FirstOrDefault(i => string.Equals(i.Id, streamingRequest.MediaSourceId, StringComparison.Ordinal));
 
-                if (mediaSource is null && Guid.Parse(streamingRequest.MediaSourceId).Equals(streamingRequest.Id))
+                if (mediaSource is null && Guid.TryParse(streamingRequest.MediaSourceId, out var sourceId) && sourceId.Equals(streamingRequest.Id))
                 {
                     mediaSource = mediaSources[0];
                 }

@@ -16,13 +16,19 @@ namespace Khylo.Controller.Dvd;
 /// </summary>
 public sealed class DvdDisc
 {
-    private const int Sector = 2048;
+    /// <summary>The size of a sector on the disc.</summary>
+    internal const int Sector = 2048;
 
     private static readonly ConcurrentDictionary<string, (long Stamp, DvdDisc? Disc)> _cache = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Lazy<DvdNavigation> _navigation;
+
+    private List<DvdFile> _files = [];
 
     private DvdDisc(string path)
     {
         Path = path;
+        _navigation = new Lazy<DvdNavigation>(() => DvdNavigation.Read(_files, name => ReadIfo(_files, name)));
     }
 
     /// <summary>Gets the ISO or folder this disc was read from.</summary>
@@ -42,6 +48,12 @@ public sealed class DvdDisc
 
     /// <summary>Gets a value indicating whether the path is an ISO image rather than a folder.</summary>
     public bool IsImage { get; private set; }
+
+    /// <summary>Gets a value indicating whether the disc has menus of its own.</summary>
+    public bool HasMenus => Navigation.HasMenus;
+
+    /// <summary>Gets what the disc's own menus are made of.</summary>
+    internal DvdNavigation Navigation => _navigation.Value;
 
     /// <summary>Whether a path looks like a disc image.</summary>
     /// <param name="path">The path.</param>
@@ -158,12 +170,17 @@ public sealed class DvdDisc
     private static int Bcd(int v) => ((v >> 4) * 10) + (v & 0xF);
 
     /// <summary>Playing time in a DVD index file: hours, minutes, seconds and frames, each in BCD.</summary>
-    private static double ReadTime(byte[] b, int o)
+    /// <param name="b">The file.</param>
+    /// <param name="o">Where the time is.</param>
+    /// <returns>The time in seconds.</returns>
+    internal static double ReadTime(byte[] b, int o)
     {
         var fpsCode = b[o + 3] >> 6;
         var fps = fpsCode == 3 ? 30000.0 / 1001 : fpsCode == 1 ? 25.0 : 0;
-        var frames = Bcd(b[o + 3] & 0x3F);
-        return (Bcd(b[o]) * 3600) + (Bcd(b[o + 1]) * 60) + Bcd(b[o + 2]) + (fps > 0 ? frames / fps : 0);
+        var seconds = (Bcd(b[o]) * 3600) + (Bcd(b[o + 1]) * 60) + Bcd(b[o + 2]);
+
+        // An NTSC disc counts 30 frames to the second but shows 29.97, so its seconds run a little long
+        return (fpsCode == 3 ? seconds * 1.001 : seconds) + (fps > 0 ? Bcd(b[o + 3] & 0x3F) / fps : 0);
     }
 
     private static byte[] ReadAll(DvdFile file, long maxBytes = 8 * 1024 * 1024)
@@ -283,6 +300,7 @@ public sealed class DvdDisc
     {
         IsImage = IsDiscImagePath(Path) && File.Exists(Path);
         var files = IsImage ? ListIsoFiles(Path) : ListFolderFiles(Path);
+        _files = files;
 
         var vmg = ReadIfo(files, "VIDEO_TS") ?? throw new InvalidDataException("No VIDEO_TS.IFO");
         if (Encoding.ASCII.GetString(vmg, 0, 12) != "DVDVIDEO-VMG")
@@ -475,7 +493,7 @@ public sealed class DvdDisc
         for (var i = 0; i < pgcCount; i++)
         {
             var start = pgcitBase + (int)U32(ifo, pgcitBase + 8 + (i * 8) + 4);
-            set.Pgcs.Add(ParsePgc(ifo, start));
+            set.Pgcs.Add(ParsePgc(ifo, start, set.Wide));
         }
 
         // Chapters of every title: which program chain and which program each chapter starts at
@@ -498,9 +516,14 @@ public sealed class DvdDisc
         return set;
     }
 
-    private static Pgc ParsePgc(byte[] b, int start)
+    private static Pgc ParsePgc(byte[] b, int start, bool wide)
     {
         var pgc = new Pgc();
+        for (var i = 0; i < 16; i++)
+        {
+            pgc.Palette[i] = DvdNavigation.ToRgb((uint)U32(b, start + 0xA4 + (i * 4)));
+        }
+
         var programs = b[start + 2];
         var cells = b[start + 3];
         pgc.Seconds = ReadTime(b, start + 4);
@@ -516,7 +539,7 @@ public sealed class DvdDisc
         {
             var c = U32(b, start + 0x1C + (i * 4));
             pgc.SubAvailable[i] = (c & 0x80000000) != 0;
-            pgc.SubStream[i] = (int)((c >> 16) & 0x1F);
+            pgc.SubStream[i] = (int)((c >> (wide ? 16 : 24)) & 0x1F);
         }
 
         var programMap = U16(b, start + 0xE6);
@@ -542,7 +565,8 @@ public sealed class DvdDisc
                 {
                     Seconds = ReadTime(b, o + 4),
                     FirstSector = U32(b, o + 8),
-                    LastSector = U32(b, o + 20)
+                    LastSector = U32(b, o + 20),
+                    RestartsClock = i == 0 || (b[o] & 2) != 0
                 };
 
                 // Several camera angles are stored one after another; play only the first
@@ -590,6 +614,7 @@ public sealed class DvdDisc
         var segments = new List<DvdSegment>();
         var elapsed = 0.0;
         var pgcStart = new Dictionary<int, double>();
+        var cellStarts = new Dictionary<(int Chain, int Cell), double>();
 
         foreach (var pgcn in chain)
         {
@@ -598,6 +623,11 @@ public sealed class DvdDisc
             foreach (var cell in pgc.Cells.Where(c => !c.Skip))
             {
                 AddCell(segments, set, cell);
+            }
+
+            for (var i = 0; i < pgc.CellStarts.Count; i++)
+            {
+                cellStarts[(pgcn, i + 1)] = elapsed + pgc.CellStarts[i];
             }
 
             elapsed += pgc.Seconds;
@@ -628,7 +658,7 @@ public sealed class DvdDisc
         {
             if (first.AudioAvailable[i])
             {
-                audio.Add(set.AllAudio[i]);
+                audio.Add(set.AllAudio[i].At(first.AudioStream[i]));
             }
         }
 
@@ -637,7 +667,7 @@ public sealed class DvdDisc
         {
             if (first.SubAvailable[i])
             {
-                subtitles.Add(set.AllSubtitles[i]);
+                subtitles.Add(set.AllSubtitles[i].At(first.SubStream[i]));
             }
         }
 
@@ -653,7 +683,9 @@ public sealed class DvdDisc
             Height = set.Height,
             FrameRate = set.Fps,
             IsWidescreen = set.Wide,
-            Segments = segments
+            Segments = segments,
+            Palette = first.Palette,
+            CellStarts = cellStarts
         };
     }
 
@@ -662,6 +694,7 @@ public sealed class DvdDisc
     {
         // Sectors count across the title's VOB files as if they were one long file
         long fileStartSector = 0;
+        var restarts = cell.RestartsClock;
         var totalSectors = cell.LastSector - cell.FirstSector + 1;
         if (totalSectors <= 0)
         {
@@ -681,7 +714,7 @@ public sealed class DvdDisc
                 var whole = !IsImage && from == fileStartSector && to == fileStartSector + sectors - 1;
 
                 var last = segments.Count > 0 ? segments[^1] : null;
-                if (last is not null && !whole && !last.IsWholeFile && last.Path == vob.PhysicalPath && last.Start + last.Length == byteStart)
+                if (last is not null && !restarts && !whole && !last.IsWholeFile && last.Path == vob.PhysicalPath && last.Start + last.Length == byteStart)
                 {
                     last.Length += length;
                     last.Seconds += share;
@@ -694,9 +727,12 @@ public sealed class DvdDisc
                         Start = byteStart,
                         Length = length,
                         Seconds = share,
-                        IsWholeFile = whole
+                        IsWholeFile = whole,
+                        RestartsClock = restarts
                     });
                 }
+
+                restarts = false;
             }
 
             fileStartSector += sectors;
@@ -710,6 +746,7 @@ public sealed class DvdDisc
         public long FirstSector;
         public long LastSector;
         public bool Skip;
+        public bool RestartsClock;
     }
 
     private sealed class Pgc
@@ -718,6 +755,7 @@ public sealed class DvdDisc
         public List<Cell> Cells = [];
         public List<int> ProgramEntryCells = [];
         public List<double> CellStarts = [];
+        public uint[] Palette = new uint[16];
         public int[] AudioStream = new int[8];
         public bool[] AudioAvailable = new bool[8];
         public int[] SubStream = new int[32];

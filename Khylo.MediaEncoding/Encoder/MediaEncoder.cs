@@ -495,11 +495,17 @@ namespace Khylo.MediaEncoding.Encoder
         }
 
         /// <summary>
-        /// The input for a DVD (an ISO image or a VIDEO_TS folder): the exact stretches of the disc that hold the
-        /// title, so nothing has to be mounted.
+        /// The input for a DVD (an ISO image or a VIDEO_TS folder): a list of the exact stretches of the disc that
+        /// hold the title, so nothing has to be mounted. A list needs <see cref="GetInputOption"/>.
         /// </summary>
-        private static string GetDiscInputArgument(string path, MediaSourceInfo mediaSource)
+        private string GetDiscInputArgument(string path, MediaSourceInfo mediaSource)
         {
+            var list = DvdPlaylist.GetFile(mediaSource, path, _configurationManager.ApplicationPaths.CachePath);
+            if (list is not null)
+            {
+                return "\"" + list.EscapeProcessArgument() + "\"";
+            }
+
             var segments = DvdPlayback.GetSegments(mediaSource, path);
             if (segments is null || segments.Count == 0)
             {
@@ -511,6 +517,10 @@ namespace Khylo.MediaEncoding.Encoder
                 ? string.Format(CultureInfo.InvariantCulture, "\"{0}\"", urls[0])
                 : string.Format(CultureInfo.InvariantCulture, "concat:\"{0}\"", string.Join('|', urls));
         }
+
+        // ffmpeg has to be told when its input is the list of a disc's pieces
+        private static string GetInputOption(string inputArgument)
+            => inputArgument.EndsWith(".ffconcat\"", StringComparison.Ordinal) ? DvdPlaylist.Options + " -i" : "-i";
 
         /// <inheritdoc />
         public string GetExternalSubtitleInputArgument(string inputFile)
@@ -535,15 +545,15 @@ namespace Khylo.MediaEncoding.Encoder
             CancellationToken cancellationToken)
         {
             var args = extractChapters
-                ? "{0} -i {1} -threads {2} -v warning -print_format json -show_streams -show_chapters -show_format"
-                : "{0} -i {1} -threads {2} -v warning -print_format json -show_streams -show_format";
+                ? "{0} {3} {1} -threads {2} -v warning -print_format json -show_streams -show_chapters -show_format"
+                : "{0} {3} {1} -threads {2} -v warning -print_format json -show_streams -show_format";
 
             if (protocol == MediaProtocol.File && !isAudio && _proberSupportsFirstVideoFrame)
             {
                 args += " -show_frames -only_first_vframe";
             }
 
-            args = string.Format(CultureInfo.InvariantCulture, args, probeSizeArgument, inputPath, _threads).Trim();
+            args = string.Format(CultureInfo.InvariantCulture, args, probeSizeArgument, inputPath, _threads, GetInputOption(inputPath)).Trim();
 
             var process = new Process
             {
@@ -773,14 +783,15 @@ namespace Khylo.MediaEncoding.Encoder
             var mapArg = imageStreamIndex.HasValue ? (" -map 0:" + imageStreamIndex.Value.ToString(CultureInfo.InvariantCulture)) : string.Empty;
             var args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-i {0}{1} -threads {2} -v quiet -vframes 1 -vf {3}{4}{5} -f image2 \"{6}\"",
+                "{7} {0}{1} -threads {2} -v quiet -vframes 1 -vf {3}{4}{5} -f image2 \"{6}\"",
                 inputPath,
                 mapArg,
                 _threads,
                 vf,
                 isAudio ? string.Empty : GetImageResolutionParameter(),
                 EncodingHelper.GetVideoSyncOption("-1", EncoderVersion), // auto decide fps mode
-                tempExtractPath);
+                tempExtractPath,
+                GetInputOption(inputPath));
 
             if (offset.HasValue)
             {
@@ -1356,20 +1367,6 @@ namespace Khylo.MediaEncoding.Encoder
         /// <inheritdoc />
         public void GenerateConcatConfig(MediaSourceInfo source, string concatFilePath)
         {
-            var discSegments = DvdPlayback.GetSegments(source);
-            if (discSegments is { Count: > 0 })
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(concatFilePath));
-                using var discWriter = new FormattingStreamWriter(concatFilePath, CultureInfo.InvariantCulture);
-                foreach (var segment in discSegments)
-                {
-                    discWriter.WriteLine("file '{0}'", segment.ToFfmpegUrl().Replace("'", @"'''", StringComparison.Ordinal));
-                    discWriter.WriteLine("duration {0}", segment.Seconds);
-                }
-
-                return;
-            }
-
             // Get all playable files
             IReadOnlyList<string> files;
             var videoType = source.VideoType;

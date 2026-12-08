@@ -1265,24 +1265,17 @@ namespace Khylo.Controller.MediaEncoding
             }
 
             // A DVD (ISO image or folder) is played from the exact stretches of the disc that hold the title
-            // A title in one piece is read as a single input, so ffmpeg sees all its sound and subtitle tracks;
-            // a title in several separate pieces is joined with a list.
-            var discSegments = DvdPlayback.IsDisc(state.MediaSource) ? DvdPlayback.GetSegments(state.MediaSource) : null;
-            var isSingleDiscPiece = discSegments is { Count: 1 };
-            var isReadableDisc = discSegments is { Count: > 1 };
-            if (!isSingleDiscPiece && (state.MediaSource.VideoType == VideoType.Dvd || state.MediaSource.VideoType == VideoType.BluRay || isReadableDisc))
+            var discList = DvdPlayback.IsDisc(state.MediaSource) ? DvdPlaylist.GetFile(state.MediaSource, null, _configurationManager.CommonApplicationPaths.CachePath) : null;
+            if (discList is not null)
             {
-                var concatName = isReadableDisc ? DvdPlayback.CacheKey(state.MediaSource) : state.MediaSource.Id;
-                var concatFilePath = Path.Join(_configurationManager.CommonApplicationPaths.CachePath, "concat", concatName + ".concat");
+                arg.Append(' ').Append(DvdPlaylist.Options).Append(" -i \"").Append(discList).Append("\" ");
+            }
+            else if (state.MediaSource.VideoType == VideoType.Dvd || state.MediaSource.VideoType == VideoType.BluRay)
+            {
+                var concatFilePath = Path.Join(_configurationManager.CommonApplicationPaths.CachePath, "concat", state.MediaSource.Id + ".concat");
                 if (!File.Exists(concatFilePath))
                 {
                     _mediaEncoder.GenerateConcatConfig(state.MediaSource, concatFilePath);
-                }
-
-                if (isReadableDisc)
-                {
-                    // The list points at byte ranges inside the disc image, which ffmpeg only follows if told it may
-                    arg.Append(" -protocol_whitelist file,subfile,concat,crypto,data");
                 }
 
                 arg.Append(" -f concat -safe 0 -i \"")

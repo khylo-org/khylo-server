@@ -166,6 +166,29 @@ namespace Khylo.Server.Core.Library.Resolvers
         {
             if (video.VideoType == VideoType.Iso)
             {
+                // What's on the disc decides, not its name: a Blu-ray can sit in a library called "DVDs"
+                try
+                {
+                    // use disc-utils, both DVDs and BDs use UDF filesystem
+                    using var videoFileStream = File.Open(video.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    using UdfReader udfReader = new UdfReader(videoFileStream);
+                    if (udfReader.DirectoryExists("VIDEO_TS"))
+                    {
+                        video.IsoType = IsoType.Dvd;
+                        return;
+                    }
+
+                    if (udfReader.DirectoryExists("BDMV"))
+                    {
+                        video.IsoType = IsoType.BluRay;
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Couldn't look inside disc image {Path}, going by its name", video.Path);
+                }
+
                 if (video.Path.Contains("dvd", StringComparison.OrdinalIgnoreCase))
                 {
                     video.IsoType = IsoType.Dvd;
@@ -173,27 +196,6 @@ namespace Khylo.Server.Core.Library.Resolvers
                 else if (video.Path.Contains("bluray", StringComparison.OrdinalIgnoreCase))
                 {
                     video.IsoType = IsoType.BluRay;
-                }
-                else
-                {
-                    try
-                    {
-                        // use disc-utils, both DVDs and BDs use UDF filesystem
-                        using var videoFileStream = File.Open(video.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                        using UdfReader udfReader = new UdfReader(videoFileStream);
-                        if (udfReader.DirectoryExists("VIDEO_TS"))
-                        {
-                            video.IsoType = IsoType.Dvd;
-                        }
-                        else if (udfReader.DirectoryExists("BDMV"))
-                        {
-                            video.IsoType = IsoType.BluRay;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Error opening UDF/ISO image: {Value}", video.Path ?? video.Name);
-                    }
                 }
             }
         }

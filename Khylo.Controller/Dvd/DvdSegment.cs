@@ -18,6 +18,9 @@ public sealed class DvdSegment
     /// <summary>Gets a value indicating whether this is a whole loose file (a VIDEO_TS folder rip).</summary>
     public bool IsWholeFile { get; init; }
 
+    /// <summary>Gets a value indicating whether the disc's clock starts again here.</summary>
+    public bool RestartsClock { get; init; }
+
     /// <summary>Gets the ffmpeg input for this stretch.</summary>
     /// <returns>The file, or the byte range inside the disc image.</returns>
     public string ToFfmpegUrl() => IsWholeFile ? Path : DvdDisc.SubfileUrl(Path, Start, Start + Length);

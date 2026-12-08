@@ -14,4 +14,16 @@ public sealed class DvdSubtitleTrack
 
     /// <summary>Gets a note such as "Forced" or "Director's commentary", or null.</summary>
     public string? Note { get; init; }
+
+    /// <summary>Gets which of the disc's subtitle streams holds the track (null when it's the one in its own place).</summary>
+    internal int? Stream { get; init; }
+
+    /// <summary>Gets the number ffmpeg knows the track by.</summary>
+    internal int StreamId => 0x20 + (Stream ?? Index);
+
+    /// <summary>The same track, held in a given stream.</summary>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The track.</returns>
+    internal DvdSubtitleTrack At(int stream)
+        => new() { Index = Index, Language = Language, LanguageName = LanguageName, Note = Note, Stream = stream };
 }

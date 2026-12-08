@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using Khylo.Controller.Entities;
 using Khylo.Model.Dto;
 using Khylo.Model.Entities;
 using Khylo.Model.MediaInfo;
@@ -67,6 +68,24 @@ public static class DvdPlayback
     {
         var number = ParseTitle(mediaSourceId);
         return number is null ? disc.MainTitle : disc.Titles.FirstOrDefault(t => t.Number == number);
+    }
+
+    /// <summary>
+    /// Whether a DVD was last read by an older Khylo. Until December 2026 its length was a little short and its subtitle
+    /// tracks could be in the wrong order.
+    /// </summary>
+    /// <param name="video">The item.</param>
+    /// <returns>True when it should be read again.</returns>
+    public static bool NeedsNewInfo(Video video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        if (!IsDvd(video.VideoType, video.IsoType) || !video.IsFileProtocol || DvdDisc.TryOpen(video.Path) is not { IsScrambled: false, MainTitle: { } title })
+        {
+            return false;
+        }
+
+        return video.DateLastRefreshed < new DateTime(2026, 12, 8, 5, 0, 0, DateTimeKind.Utc)
+            || Math.Abs(TimeSpan.FromTicks(video.RunTimeTicks ?? 0).TotalSeconds - title.Seconds) > 0.5;
     }
 
     /// <summary>Gets the pieces ffmpeg should read for a media source.</summary>

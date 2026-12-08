@@ -37,4 +37,10 @@ public sealed class DvdTitle
 
     /// <summary>Gets the pieces to play, in order.</summary>
     public IReadOnlyList<DvdSegment> Segments { get; init; } = [];
+
+    /// <summary>Gets the sixteen subtitle colours, as 0x00RRGGBB.</summary>
+    internal IReadOnlyList<uint> Palette { get; init; } = [];
+
+    /// <summary>Gets where in the title each cell starts, in seconds.</summary>
+    internal IReadOnlyDictionary<(int Chain, int Cell), double> CellStarts { get; init; } = new Dictionary<(int Chain, int Cell), double>();
 }

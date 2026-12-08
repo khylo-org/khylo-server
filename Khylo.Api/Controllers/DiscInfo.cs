@@ -30,6 +30,9 @@ public class DiscInfo
     /// <summary>Gets or sets a value indicating whether the disc has a menu picture.</summary>
     public bool HasMenuImage { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether the disc's own menu can be opened.</summary>
+    public bool HasOriginalMenu { get; set; }
+
     /// <summary>Gets or sets the main feature's title number.</summary>
     public int MainTitle { get; set; }
 

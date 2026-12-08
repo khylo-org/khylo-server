@@ -1411,7 +1411,7 @@ public class DynamicHlsController : BaseKhyloApiController
         }
 
         var request = new CreateMainPlaylistRequest(
-            mediaSourceId is null ? null : Guid.Parse(mediaSourceId),
+            Guid.TryParse(mediaSourceId, out var sourceId) ? sourceId : null,
             state.MediaPath,
             segmentLength,
             state.RunTimeTicks ?? 0,
