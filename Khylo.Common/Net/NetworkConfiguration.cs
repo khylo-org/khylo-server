@@ -64,9 +64,14 @@ public class NetworkConfiguration
     public bool EnableHttps { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the server should force connections over HTTPS.
+    /// Gets or sets a value indicating whether HTTPS is required. Always false: Khylo never requires HTTPS (the owner's rule).
+    /// It's only here so apps and saved settings that still mention it keep working; setting it does nothing.
     /// </summary>
-    public bool RequireHttps { get; set; }
+    public bool RequireHttps
+    {
+        get => false;
+        set => _ = value;
+    }
 
     /// <summary>
     /// Gets or sets the filesystem path of an X.509 certificate to use for SSL.

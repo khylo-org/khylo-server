@@ -99,8 +99,9 @@ public class EnvironmentController : BaseKhyloApiController
             result.BlockedComplete = blocked.Complete;
             if (blocked.Count > 0)
             {
-                result.HowToFix = KhyloFolderAccess.HowToFix(KhyloFolderAccess.HowKhyloRuns(), blocked.Sample.FirstOrDefault() ?? path, result.Account);
-                _logger.LogWarning("Khylo, running as {Account}, isn't allowed to open {Count} folder(s) inside {Path}, for example {Example}", result.Account, blocked.Count, path, blocked.Sample.FirstOrDefault());
+                var example = blocked.Sample.Count > 0 ? blocked.Sample[0] : path;
+                result.HowToFix = KhyloFolderAccess.HowToFix(KhyloFolderAccess.HowKhyloRuns(), example, result.Account);
+                _logger.LogWarning("Khylo, running as {Account}, isn't allowed to open {Count} folder(s) inside {Path}, for example {Example}", result.Account, blocked.Count, path, example);
             }
         }
 

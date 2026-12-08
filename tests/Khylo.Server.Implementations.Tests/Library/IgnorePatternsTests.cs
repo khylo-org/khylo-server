@@ -32,6 +32,12 @@ namespace Khylo.Server.Implementations.Tests.Library
         [InlineData("/media/music/Foo B.A.R", false)]
         [InlineData("/media/music/Foo B.A.R.", false)]
         [InlineData("/movies/.zfs/snapshot/AutoM-2023-09", true)]
+
+        // A dot inside a folder name (a Windows user called first.last) is not a hidden folder
+        [InlineData(@"C:\Users\first.last\Videos\Film (2020)\Film (2020).mp4", false)]
+        [InlineData(@"C:\Users\first.last\AppData\Local\Temp\media\Film (2020)", false)]
+        [InlineData(@"C:\Users\FIRSTL~1.LAS\Videos\Film (2020)\Film (2020).mp4", false)]
+        [InlineData("/home/first.last/Videos/Film (2020)/Film (2020).mp4", false)]
         public void PathIgnored(string path, bool expected)
         {
             Assert.Equal(expected, IgnorePatterns.ShouldIgnore(path));

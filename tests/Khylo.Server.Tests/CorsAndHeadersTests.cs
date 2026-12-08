@@ -1,9 +1,11 @@
+using System;
 using System.Threading.Tasks;
 using Khylo.Controller.Configuration;
 using Khylo.Model.Configuration;
 using Khylo.Server.Configuration;
 using Khylo.Server.Middleware;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Moq;
 using Xunit;
 
@@ -63,19 +65,33 @@ public class CorsAndHeadersTests
     }
 
     [Theory]
-    [InlineData(true, "khylo.example.com", true)]
-    [InlineData(true, "Khylo.Example.COM.", true)]
-    [InlineData(false, "khylo.example.com", false)]
-    [InlineData(true, "10.0.0.5", false)]
-    [InlineData(true, "[::1]", false)]
-    [InlineData(true, "localhost", false)]
-    [InlineData(true, "khylo", false)]
-    [InlineData(true, "khylo.local", false)]
-    [InlineData(true, "nas.home.arpa", false)]
-    [InlineData(true, "", false)]
-    [InlineData(true, null, false)]
-    public void StrictTransportSecurity_OnlyForARealNameOverHttps(bool https, string? host, bool expected)
+    [InlineData("https", "max-age=0")]
+    [InlineData("http", "")]
+    public async Task Https_IsNeverInsistedOn(string scheme, string expected)
     {
-        Assert.Equal(expected, SecurityHeadersMiddleware.ShouldSendHsts(https, host));
+        var context = new DefaultHttpContext();
+        context.Request.Scheme = scheme;
+        context.Request.Host = new HostString("khylo.example.com");
+        var response = new StartingResponse();
+        context.Features.Set<IHttpResponseFeature>(response);
+
+        await new SecurityHeadersMiddleware(_ => Task.CompletedTask).Invoke(context);
+        await response.StartAsync();
+
+        // max-age=0 tells a browser to forget an earlier instruction to insist on https
+        Assert.Equal(expected, context.Response.Headers.StrictTransportSecurity.ToString());
+    }
+
+    [Fact]
+    public void RequireHttps_CanNotBeSwitchedOn()
+        => Assert.False(new Khylo.Common.Net.NetworkConfiguration { RequireHttps = true }.RequireHttps);
+
+    private sealed class StartingResponse : HttpResponseFeature
+    {
+        private Func<Task> _starting = () => Task.CompletedTask;
+
+        public override void OnStarting(Func<object, Task> callback, object state) => _starting = () => callback(state);
+
+        public Task StartAsync() => _starting();
     }
 }

@@ -66,10 +66,6 @@ namespace Khylo.Server
         {
             services.AddResponseCompression();
             services.AddHttpContextAccessor();
-            services.AddHttpsRedirection(options =>
-            {
-                options.HttpsPort = _serverApplicationHost.HttpsPort;
-            });
 
             services.AddKhyloApi(_serverApplicationHost.GetApiPluginAssemblies(), _serverConfigurationManager.GetNetworkConfiguration());
             services.AddKhyloDbContext(_serverApplicationHost.ConfigurationManager, _configuration);
@@ -227,11 +223,6 @@ namespace Khylo.Server
                 mainApp.UseCors();
 
                 mainApp.UseRequestLocalization();
-
-                if (config.RequireHttps && _serverApplicationHost.ListenWithHttps)
-                {
-                    mainApp.UseHttpsRedirection();
-                }
 
                 if (appConfig.HostWebClient())
                 {

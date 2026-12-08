@@ -279,6 +279,11 @@ namespace Khylo.Server.Core
 
         public X509Certificate2 Certificate { get; private set; }
 
+        /// <summary>
+        /// Gets the certificates that came with the server's own, to send along with it.
+        /// </summary>
+        public X509Certificate2Collection CertificateChain { get; private set; }
+
         /// <inheritdoc/>
         public bool ListenWithHttps => Certificate is not null && ConfigurationManager.GetNetworkConfiguration().EnableHttps;
 
@@ -683,13 +688,14 @@ namespace Khylo.Server.Core
                 // Don't use an empty string password
                 password = string.IsNullOrWhiteSpace(password) ? null : password;
 
-                var localCert = X509CertificateLoader.LoadPkcs12FromFile(path, password, X509KeyStorageFlags.UserKeySet);
+                var (localCert, chain) = ServerCertificate.Load(path, password);
                 if (!localCert.HasPrivateKey)
                 {
                     Logger.LogError("No private key included in SSL cert {CertificateLocation}.", path);
                     return null;
                 }
 
+                CertificateChain = chain;
                 return localCert;
             }
             catch (Exception ex)
@@ -942,6 +948,11 @@ namespace Khylo.Server.Core
 
         /// <inheritdoc/>
         public string GetSmartApiUrl(IPAddress remoteAddr)
+            => GetSmartApiUrl(remoteAddr, false);
+
+        // Khylo never requires https: a device is given the plain address unless it already came in over https. A device that
+        // only trusts official certificates couldn't use the https one when the certificate is self-made.
+        private string GetSmartApiUrl(IPAddress remoteAddr, bool isHttps)
         {
             // Published server ends with a /
             if (!string.IsNullOrEmpty(PublishedServerUrl))
@@ -951,7 +962,7 @@ namespace Khylo.Server.Core
             }
 
             string smart = NetManager.GetBindAddress(remoteAddr, out var port);
-            return GetLocalApiUrl(smart.Trim('/'), null, port);
+            return GetLocalApiUrl(smart.Trim('/'), GetScheme(isHttps), port);
         }
 
         /// <inheritdoc/>
@@ -971,8 +982,10 @@ namespace Khylo.Server.Core
                 return GetLocalApiUrl(request.Host.Host, request.Scheme, requestPort);
             }
 
-            return GetSmartApiUrl(request.HttpContext.Connection.RemoteIpAddress ?? IPAddress.Loopback);
+            return GetSmartApiUrl(request.HttpContext.Connection.RemoteIpAddress ?? IPAddress.Loopback, request.IsHttps);
         }
+
+        private string GetScheme(bool isHttps) => isHttps && ListenWithHttps ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
 
         /// <inheritdoc/>
         public string GetHomeNetworkUrl(HttpRequest request)
@@ -1001,7 +1014,7 @@ namespace Khylo.Server.Core
                 .OrderBy(HomeNetworkRank)
                 .FirstOrDefault();
 
-            return address is null ? null : GetLocalApiUrl(address.ToString());
+            return address is null ? null : GetLocalApiUrl(address.ToString(), GetScheme(request.IsHttps));
         }
 
         // Adapters made by virtual machines and containers: devices at home can't reach the server through them

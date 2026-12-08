@@ -48,7 +48,8 @@ public static class WebHostBuilderExtensions
                     appPaths,
                     logger,
                     builderContext,
-                    options);
+                    options,
+                    appHost.CertificateChain);
             })
             .UseStartup(context => new Startup(appHost, context.Configuration));
     }
@@ -65,6 +66,7 @@ public static class WebHostBuilderExtensions
     /// <param name="logger">A logger.</param>
     /// <param name="builderContext">The kestrel build pipeline context.</param>
     /// <param name="options">The kestrel server options.</param>
+    /// <param name="certificateChain">The certificates to send along with the server's own.</param>
     /// <exception cref="InvalidOperationException">Will be thrown when a https port is set but no or an invalid certificate is provided.</exception>
     public static void SetupKhyloWebServer(
         IReadOnlyList<IPData> addresses,
@@ -75,7 +77,8 @@ public static class WebHostBuilderExtensions
         IApplicationPaths appPaths,
         ILogger logger,
         WebHostBuilderContext builderContext,
-        KestrelServerOptions options)
+        KestrelServerOptions options,
+        X509Certificate2Collection? certificateChain = null)
     {
         bool flagged = false;
         foreach (var netAdd in addresses)
@@ -113,7 +116,11 @@ public static class WebHostBuilderExtensions
                     options.Listen(
                         address,
                         httpsPort.Value,
-                        listenOptions => listenOptions.UseHttps(certificate));
+                        listenOptions => listenOptions.UseHttps(https =>
+                        {
+                            https.ServerCertificate = certificate;
+                            https.ServerCertificateChain = certificateChain;
+                        }));
                 }
             }
         }

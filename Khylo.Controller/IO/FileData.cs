@@ -70,10 +70,16 @@ namespace Khylo.Controller.IO
                         // Don't check if it exists here because that could return false for network shares.
                         var data = fileSystem.GetDirectoryInfo(newPath);
 
-                        // add to our physical locations
-                        args.AddAdditionalLocation(newPath);
+                        // The library's location must be written exactly as the folder made from it will be. Windows
+                        // writes a folder's full name out in full: C:\Users\DANSHI~1.ADM\Videos (an 8.3 short name, the
+                        // form %TEMP% takes) comes back as C:\Users\first.last\Videos. Kept as typed, the location never
+                        // matched its own folder and the library stayed empty, with no error.
+                        var location = string.IsNullOrEmpty(data?.FullName) ? newPath : data.FullName;
 
-                        dict[newPath] = data;
+                        // add to our physical locations
+                        args.AddAdditionalLocation(location);
+
+                        dict[location] = data!;
                     }
                     catch (Exception ex)
                     {
