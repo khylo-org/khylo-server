@@ -29,7 +29,7 @@ public static class PercentPlayedDrawer
 
         double foregroundWidth = (endX * percent) / 100;
 
-        paint.Color = SKColor.Parse("#FF00A4DC");
+        paint.Color = SKColor.Parse("#FFD97732");
         canvas.DrawRect(SKRect.Create(0, (float)endY - IndicatorHeight, Convert.ToInt32(foregroundWidth), endY), paint);
     }
 }

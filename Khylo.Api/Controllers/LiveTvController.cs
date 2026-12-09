@@ -1133,6 +1133,27 @@ public class LiveTvController : BaseKhyloApiController
     }
 
     /// <summary>
+    /// Gets the channels that are on somewhere in the house. Anyone can join one without using another of the provider's
+    /// connections, so apps offer these when all connections are in use.
+    /// </summary>
+    /// <response code="200">The channels, the most watched first.</response>
+    /// <returns>The channels that are on, with what is on them.</returns>
+    [HttpGet("OnNow")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [Authorize(Policy = Policies.LiveTvAccess)]
+    public ActionResult<IReadOnlyList<BaseItemDto>> GetChannelsOnNow()
+    {
+        var user = _userManager.GetUserById(User.GetUserId());
+        var channels = _mediaSourceManager.GetOpenLiveChannels()
+            .OrderByDescending(c => c.Viewers)
+            .Select(c => _libraryManager.GetItemById<BaseItem>(c.ItemId, user))
+            .OfType<BaseItem>()
+            .DistinctBy(c => c.Id)
+            .ToList();
+        return Ok(_dtoService.GetBaseItemDtos(channels, new DtoOptions(false) { AddCurrentProgram = true, EnableImages = true }, user));
+    }
+
+    /// <summary>
     /// Gets a live tv channel stream.
     /// </summary>
     /// <param name="streamId">Stream id.</param>

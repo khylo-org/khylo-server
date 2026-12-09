@@ -7,6 +7,7 @@ using Khylo.Controller;
 using Khylo.Controller.Configuration;
 using Khylo.Controller.Library;
 using Khylo.Controller.LiveTv;
+using Khylo.Controller.MediaEncoding;
 using Khylo.LiveTv.TunerHosts;
 using Khylo.Model.Dto;
 using Khylo.Model.IO;
@@ -21,14 +22,10 @@ namespace Khylo.LiveTv.Tests
     public class M3UTunerHostTests
     {
         [Theory]
-        // A manifest is not a byte stream, so it must never be offered for direct play.
-        [InlineData("http://example.com/live/1234.m3u8", false)]
-        [InlineData("http://example.com/live/1234.m3u8?token=abc", false)]
-        [InlineData("http://example.com/live/1234.mpd", false)]
-        // Byte streams are unaffected.
-        [InlineData("http://example.com/live/1234.ts", true)]
-        [InlineData("http://example.com/live/1234", true)]
-        public async Task GetChannelStreamMediaSources_ManifestPath_DisablesDirectPlay(string path, bool expectDirectPlay)
+        [InlineData("http://example.com/live/1234.m3u8", 0)]
+        [InlineData("http://example.com/live/1234.ts", 0)]
+        [InlineData("http://example.com/live/1234", 2)]
+        public async Task GetChannelStreamMediaSources_AppsNeverConnectToTheProviderThemselves(string path, int tunerCount)
         {
             var mediaSourceManager = new Mock<IMediaSourceManager>();
             mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.Http);
@@ -41,13 +38,14 @@ namespace Khylo.LiveTv.Tests
                 Mock.Of<IHttpClientFactory>(),
                 Mock.Of<IServerApplicationHost>(),
                 Mock.Of<INetworkManager>(),
-                Mock.Of<IStreamHelper>());
+                Mock.Of<IStreamHelper>(),
+                Mock.Of<IMediaEncoder>());
 
             var sources = await host.GetMediaSources(
-                new TunerHostInfo { TunerCount = 0, EnableStreamLooping = false },
+                new TunerHostInfo { TunerCount = tunerCount, EnableStreamLooping = false },
                 new ChannelInfo { Path = path });
 
-            Assert.Equal(expectDirectPlay, sources[0].SupportsDirectPlay);
+            Assert.False(sources[0].SupportsDirectPlay);
         }
 
         private sealed class TestableM3UTunerHost : M3UTunerHost
@@ -60,8 +58,9 @@ namespace Khylo.LiveTv.Tests
                 IHttpClientFactory httpClientFactory,
                 IServerApplicationHost appHost,
                 INetworkManager networkManager,
-                IStreamHelper streamHelper)
-                : base(config, mediaSourceManager, logger, fileSystem, httpClientFactory, appHost, networkManager, streamHelper)
+                IStreamHelper streamHelper,
+                IMediaEncoder mediaEncoder)
+                : base(config, mediaSourceManager, logger, fileSystem, httpClientFactory, appHost, networkManager, streamHelper, mediaEncoder)
             {
             }
 

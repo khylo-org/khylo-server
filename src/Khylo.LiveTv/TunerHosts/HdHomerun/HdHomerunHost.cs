@@ -21,6 +21,7 @@ using Khylo.Controller.LiveTv;
 using Khylo.Extensions;
 using Khylo.Extensions.Json;
 using Khylo.Extensions.Json.Converters;
+using Khylo.LiveTv.Sharing;
 using Khylo.Model.Dto;
 using Khylo.Model.Entities;
 using Khylo.Model.IO;
@@ -389,11 +390,11 @@ namespace Khylo.LiveTv.TunerHosts.HdHomerun
             if (tunerCount > 0)
             {
                 var tunerHostId = tunerHost.Id;
-                var liveStreams = currentLiveStreams.Where(i => string.Equals(i.TunerHostId, tunerHostId, StringComparison.OrdinalIgnoreCase));
+                var liveStreams = currentLiveStreams.Where(i => string.Equals(i.TunerHostId, tunerHostId, StringComparison.OrdinalIgnoreCase) && i is not ISharedLiveStream { IsRunning: false });
 
                 if (liveStreams.Count() >= tunerCount)
                 {
-                    throw new LiveTvConflictException("HDHomeRun simultaneous stream limit has been reached.");
+                    throw new LiveTvLimitException("HDHomeRun simultaneous stream limit has been reached.");
                 }
             }
 
@@ -441,16 +442,7 @@ namespace Khylo.LiveTv.TunerHosts.HdHomerun
 
             mediaSource.Path = httpUrl;
 
-            return new SharedHttpStream(
-                mediaSource,
-                tunerHost,
-                streamId,
-                FileSystem,
-                _httpClientFactory,
-                Logger,
-                Config,
-                _appHost,
-                _streamHelper);
+            return new SharedChannelStream(mediaSource, tunerHost, streamId, null, _httpClientFactory, _appHost, Config, Logger);
         }
 
         public async Task Validate(TunerHostInfo info)

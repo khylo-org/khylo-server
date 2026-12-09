@@ -60,6 +60,8 @@ namespace Khylo.Server.Core.Library
         private readonly IDirectoryService _directoryService;
         private readonly IMediaStreamRepository _mediaStreamRepository;
         private readonly IMediaAttachmentRepository _mediaAttachmentRepository;
+        private readonly AsyncKeyedLocker<string> _probeLocker = new();
+        private readonly ConcurrentDictionary<string, Guid> _openStreamItems = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, ILiveStream> _openStreams = new ConcurrentDictionary<string, ILiveStream>(StringComparer.OrdinalIgnoreCase);
         private readonly AsyncNonKeyedLocker _liveStreamLocker = new(1);
         private readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
@@ -730,6 +732,23 @@ namespace Khylo.Server.Core.Library
 
         public async Task<Tuple<LiveStreamResponse, IDirectStreamProvider>> OpenLiveStreamInternal(LiveStreamRequest request, CancellationToken cancellationToken)
         {
+            // Changing channel: the app may still be letting go of the channel it was on, so give it a moment
+            var waitUntil = Environment.TickCount64 + 6000;
+            while (true)
+            {
+                try
+                {
+                    return await OpenLiveStreamOnce(request, cancellationToken).ConfigureAwait(false);
+                }
+                catch (LiveTvLimitException) when (Environment.TickCount64 < waitUntil)
+                {
+                    await Task.Delay(300, cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private async Task<Tuple<LiveStreamResponse, IDirectStreamProvider>> OpenLiveStreamOnce(LiveStreamRequest request, CancellationToken cancellationToken)
+        {
             MediaSourceInfo mediaSource;
             ILiveStream liveStream;
 
@@ -751,9 +770,26 @@ namespace Khylo.Server.Core.Library
 
                 SetKeyProperties(provider, mediaSource);
 
-                _openStreams[mediaSource.LiveStreamId] = liveStream;
+                var liveStreamId = mediaSource.LiveStreamId;
+                var isNew = !_openStreams.TryGetValue(liveStreamId, out var known) || known != liveStream;
+                _openStreams[liveStreamId] = liveStream;
+                if (!request.ItemId.IsEmpty())
+                {
+                    _openStreamItems[liveStreamId] = request.ItemId;
+                }
+
+                if (isNew && liveStream is ISharedLiveStream shared)
+                {
+                    shared.Ended += (_, _) => _openStreams.TryRemove(new KeyValuePair<string, ILiveStream>(liveStreamId, liveStream));
+                    if (!shared.IsRunning)
+                    {
+                        _openStreams.TryRemove(new KeyValuePair<string, ILiveStream>(liveStreamId, liveStream));
+                    }
+                }
             }
 
+            // One at a time for each channel, as several people can tune in at the same moment
+            using var probing = await _probeLocker.LockAsync(mediaSource.LiveStreamId, cancellationToken).ConfigureAwait(false);
             try
             {
                 if (mediaSource.MediaStreams.Any(i => i.Index != -1) || !mediaSource.SupportsProbing)
@@ -1090,6 +1126,13 @@ namespace Khylo.Server.Core.Library
             return [stream];
         }
 
+        /// <inheritdoc />
+        public IReadOnlyList<OpenLiveChannel> GetOpenLiveChannels()
+            => _openStreams
+                .Where(s => s.Value is ISharedLiveStream { IsRunning: true, Readers: > 0 } && _openStreamItems.ContainsKey(s.Key))
+                .Select(s => new OpenLiveChannel(_openStreamItems[s.Key], ((ISharedLiveStream)s.Value).Readers))
+                .ToList();
+
         public async Task CloseLiveStream(string id)
         {
             ArgumentException.ThrowIfNullOrEmpty(id);
@@ -1102,7 +1145,11 @@ namespace Khylo.Server.Core.Library
 
                     _logger.LogInformation("Live stream {0} consumer count is now {1}", liveStream.OriginalStreamId, liveStream.ConsumerCount);
 
-                    if (liveStream.ConsumerCount <= 0)
+                    if (liveStream.ConsumerCount <= 0 && liveStream is ISharedLiveStream shared)
+                    {
+                        shared.CloseWhenUnused();
+                    }
+                    else if (liveStream.ConsumerCount <= 0)
                     {
                         _openStreams.TryRemove(id, out _);
 
@@ -1150,6 +1197,7 @@ namespace Khylo.Server.Core.Library
                 }
 
                 _liveStreamLocker.Dispose();
+                _probeLocker.Dispose();
             }
         }
     }

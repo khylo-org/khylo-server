@@ -30,7 +30,7 @@ public static class UnplayedCountIndicator
 
         using var paint = new SKPaint
         {
-            Color = SKColor.Parse("#CC00A4DC"),
+            Color = SKColor.Parse("#CCD97732"),
             Style = SKPaintStyle.Fill
         };
 

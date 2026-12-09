@@ -463,6 +463,12 @@ namespace Khylo.LiveTv
         {
             _logger.LogInformation("Streaming Channel {Id}", channelId);
 
+            if (string.IsNullOrEmpty(streamId))
+            {
+                // Without it an app would get a connection of its own for a channel that is already on
+                streamId = (await GetChannelStreamMediaSources(channelId, cancellationToken).ConfigureAwait(false)).FirstOrDefault()?.Id;
+            }
+
             var result = string.IsNullOrEmpty(streamId) ?
                 null :
                 currentLiveStreams.FirstOrDefault(i => string.Equals(i.OriginalStreamId, streamId, StringComparison.OrdinalIgnoreCase));

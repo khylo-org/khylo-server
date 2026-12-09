@@ -199,6 +199,7 @@ namespace Khylo.LiveTv.TunerHosts
                 }
             }
 
+            LiveTvLimitException limit = null;
             foreach (var hostTuple in hostsWithChannel)
             {
                 var host = hostTuple.Item1;
@@ -213,13 +214,18 @@ namespace Khylo.LiveTv.TunerHosts
                     Logger.LogInformation("Live stream opened after {0}ms", (endTime - startTime).TotalMilliseconds);
                     return liveStream;
                 }
+                catch (LiveTvLimitException ex)
+                {
+                    // Another tuner with the same channel may still have room
+                    limit = ex;
+                }
                 catch (Exception ex)
                 {
                     Logger.LogError(ex, "Error opening tuner");
                 }
             }
 
-            throw new LiveTvConflictException("Unable to find host to play channel");
+            throw limit ?? new LiveTvConflictException("Unable to find host to play channel");
         }
 
         protected virtual bool IsValidChannelId(string channelId)

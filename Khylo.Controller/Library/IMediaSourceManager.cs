@@ -135,6 +135,12 @@ namespace Khylo.Controller.Library
         Task<IReadOnlyList<MediaSourceInfo>> GetRecordingStreamMediaSources(ActiveRecordingInfo info, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Gets the live channels that are on somewhere in the house. Anyone can join one without using another connection.
+        /// </summary>
+        /// <returns>The channels.</returns>
+        IReadOnlyList<OpenLiveChannel> GetOpenLiveChannels();
+
+        /// <summary>
         /// Closes the media source.
         /// </summary>
         /// <param name="id">The live stream identifier.</param>

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Khylo.Common.Extensions;
 using Khylo.Controller.Authentication;
 using Khylo.Controller.Configuration;
+using Khylo.Controller.LiveTv;
 using Khylo.Controller.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -130,6 +131,7 @@ public class ExceptionMiddleware
             DirectoryNotFoundException => StatusCodes.Status404NotFound,
             FileNotFoundException => StatusCodes.Status404NotFound,
             ResourceNotFoundException => StatusCodes.Status404NotFound,
+            LiveTvLimitException => StatusCodes.Status409Conflict,
             MethodNotAllowedException => StatusCodes.Status405MethodNotAllowed,
             _ => StatusCodes.Status500InternalServerError
         };

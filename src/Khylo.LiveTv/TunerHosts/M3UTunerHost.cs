@@ -17,7 +17,9 @@ using Khylo.Controller;
 using Khylo.Controller.Configuration;
 using Khylo.Controller.Library;
 using Khylo.Controller.LiveTv;
+using Khylo.Controller.MediaEncoding;
 using Khylo.Extensions;
+using Khylo.LiveTv.Sharing;
 using Khylo.Model.Dto;
 using Khylo.Model.Entities;
 using Khylo.Model.IO;
@@ -30,15 +32,12 @@ namespace Khylo.LiveTv.TunerHosts
 {
     public class M3UTunerHost : BaseTunerHost, ITunerHost, IConfigurableTunerHost, IPlaylistTunerHost
     {
-        private static readonly string[] _mimeTypesCanShareHttpStream = ["video/MP2T"];
-        private static readonly string[] _extensionsCanShareHttpStream = [".ts", ".tsv", ".m2t"];
-        private static readonly string[] _manifestExtensions = [".m3u8", ".m3u", ".mpd"];
-
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IServerApplicationHost _appHost;
         private readonly INetworkManager _networkManager;
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly IStreamHelper _streamHelper;
+        private readonly IMediaEncoder _mediaEncoder;
 
         public M3UTunerHost(
             IServerConfigurationManager config,
@@ -48,7 +47,8 @@ namespace Khylo.LiveTv.TunerHosts
             IHttpClientFactory httpClientFactory,
             IServerApplicationHost appHost,
             INetworkManager networkManager,
-            IStreamHelper streamHelper)
+            IStreamHelper streamHelper,
+            IMediaEncoder mediaEncoder)
             : base(config, logger, fileSystem)
         {
             _httpClientFactory = httpClientFactory;
@@ -56,6 +56,7 @@ namespace Khylo.LiveTv.TunerHosts
             _networkManager = networkManager;
             _mediaSourceManager = mediaSourceManager;
             _streamHelper = streamHelper;
+            _mediaEncoder = mediaEncoder;
         }
 
         public override string Type => "m3u";
@@ -94,53 +95,20 @@ namespace Khylo.LiveTv.TunerHosts
 
         protected override async Task<ILiveStream> GetChannelStream(TunerHostInfo tunerHost, ChannelInfo channel, string streamId, IList<ILiveStream> currentLiveStreams, CancellationToken cancellationToken)
         {
-            var tunerCount = tunerHost.TunerCount;
-
-            if (tunerCount > 0)
+            // Only other channels count: everyone on the same channel shares one connection
+            var inUse = currentLiveStreams.Count(i => string.Equals(i.TunerHostId, tunerHost.Id, StringComparison.OrdinalIgnoreCase) && i is not ISharedLiveStream { IsRunning: false });
+            if (tunerHost.TunerCount > 0 && inUse >= tunerHost.TunerCount)
             {
-                var tunerHostId = tunerHost.Id;
-                var liveStreams = currentLiveStreams.Where(i => string.Equals(i.TunerHostId, tunerHostId, StringComparison.OrdinalIgnoreCase));
-
-                if (liveStreams.Count() >= tunerCount)
-                {
-                    throw new LiveTvConflictException("M3U simultaneous stream limit has been reached.");
-                }
+                throw new LiveTvLimitException("All of the provider's connections are in use for other channels.");
             }
 
             var sources = await GetChannelStreamMediaSources(tunerHost, channel, cancellationToken).ConfigureAwait(false);
-
             var mediaSource = sources[0];
 
-            if (tunerHost.AllowStreamSharing && mediaSource.Protocol == MediaProtocol.Http && !mediaSource.RequiresLooping)
+            // Every channel is fetched once and passed on, whatever kind it is
+            if (mediaSource.Protocol is MediaProtocol.Http or MediaProtocol.Rtsp or MediaProtocol.Rtp or MediaProtocol.Udp)
             {
-                var extension = Path.GetExtension(new UriBuilder(mediaSource.Path).Path);
-
-                if (string.IsNullOrEmpty(extension))
-                {
-                    try
-                    {
-                        using var message = new HttpRequestMessage(HttpMethod.Head, mediaSource.Path);
-                        using var response = await _httpClientFactory.CreateClient(NamedClient.Default)
-                            .SendAsync(message, cancellationToken)
-                            .ConfigureAwait(false);
-
-                        if (response.IsSuccessStatusCode)
-                        {
-                            if (_mimeTypesCanShareHttpStream.Contains(response.Content.Headers.ContentType?.MediaType, StringComparison.OrdinalIgnoreCase))
-                            {
-                                return new SharedHttpStream(mediaSource, tunerHost, streamId, FileSystem, _httpClientFactory, Logger, Config, _appHost, _streamHelper);
-                            }
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        Logger.LogWarning("HEAD request to check MIME type failed, shared stream disabled");
-                    }
-                }
-                else if (_extensionsCanShareHttpStream.Contains(extension, StringComparison.OrdinalIgnoreCase))
-                {
-                    return new SharedHttpStream(mediaSource, tunerHost, streamId, FileSystem, _httpClientFactory, Logger, Config, _appHost, _streamHelper);
-                }
+                return new SharedChannelStream(mediaSource, tunerHost, streamId, _mediaEncoder.EncoderPath, _httpClientFactory, _appHost, Config, Logger);
             }
 
             return new LiveStream(mediaSource, tunerHost, FileSystem, Logger, Config, _streamHelper);
@@ -162,7 +130,8 @@ namespace Khylo.LiveTv.TunerHosts
         {
             var path = channel.Path;
 
-            var supportsDirectPlay = !info.EnableStreamLooping && info.TunerCount == 0;
+            // Never straight from the provider: an app doing that would use a connection of its own
+            const bool SupportsDirectPlay = false;
             var supportsDirectStream = !info.EnableStreamLooping;
 
             var protocol = _mediaSourceManager.GetPathProtocol(path);
@@ -172,14 +141,6 @@ namespace Khylo.LiveTv.TunerHosts
             if (uri is not null)
             {
                 isRemote = !_networkManager.IsInLocalNetwork(uri.Host);
-            }
-
-            // A manifest is not a byte stream. Serving one directly hands the client a playlist whose
-            // variant and segment URIs are relative to the origin, and those do not resolve against the
-            // Khylo url the client fetched it from. Remux or transcode these instead.
-            if (IsManifest(path, uri))
-            {
-                supportsDirectPlay = false;
             }
 
             var httpHeaders = new Dictionary<string, string>();
@@ -223,7 +184,7 @@ namespace Khylo.LiveTv.TunerHosts
                 IsRemote = isRemote,
 
                 IgnoreDts = info.IgnoreDts,
-                SupportsDirectPlay = supportsDirectPlay,
+                SupportsDirectPlay = SupportsDirectPlay,
                 SupportsDirectStream = supportsDirectStream,
 
                 RequiredHttpHeaders = httpHeaders,
@@ -234,20 +195,6 @@ namespace Khylo.LiveTv.TunerHosts
             mediaSource.InferTotalBitrate();
 
             return mediaSource;
-        }
-
-        /// <summary>
-        /// Determines whether a channel path points at an HLS or DASH manifest rather than at a byte stream.
-        /// </summary>
-        /// <param name="path">The channel path.</param>
-        /// <param name="uri">The channel path parsed as an absolute uri, or <c>null</c> if it is not one.</param>
-        /// <returns><c>true</c> if the path names a streaming manifest.</returns>
-        private static bool IsManifest(string path, Uri uri)
-        {
-            // Use the uri path when there is one so that a query string does not hide the extension.
-            var extension = Path.GetExtension(uri is null ? path : uri.AbsolutePath);
-
-            return _manifestExtensions.Contains(extension, StringComparison.OrdinalIgnoreCase);
         }
 
         public Task<List<TunerHostInfo>> DiscoverDevices(int discoveryDurationMs, CancellationToken cancellationToken)

@@ -12,7 +12,9 @@ using Khylo.Common.Extensions;
 using Khylo.Controller.Devices;
 using Khylo.Controller.Entities;
 using Khylo.Controller.Library;
+using Khylo.Controller.LiveTv;
 using Khylo.Extensions;
+using Khylo.Model.Dlna;
 using Khylo.Model.MediaInfo;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -223,24 +225,33 @@ public class MediaInfoController : BaseKhyloApiController
 
             if (mediaSource is not null && mediaSource.RequiresOpening && string.IsNullOrWhiteSpace(mediaSource.LiveStreamId))
             {
-                var openStreamResult = await _mediaInfoHelper.OpenMediaSource(
-                    HttpContext,
-                    new LiveStreamRequest
-                    {
-                        AudioStreamIndex = audioStreamIndex,
-                        DeviceProfile = playbackInfoDto?.DeviceProfile,
-                        EnableDirectPlay = enableDirectPlay.Value,
-                        EnableDirectStream = enableDirectStream.Value,
-                        ItemId = itemId,
-                        MaxAudioChannels = maxAudioChannels,
-                        MaxStreamingBitrate = maxStreamingBitrate,
-                        PlaySessionId = info.PlaySessionId,
-                        StartTimeTicks = startTimeTicks,
-                        SubtitleStreamIndex = subtitleStreamIndex,
-                        UserId = userId ?? Guid.Empty,
-                        OpenToken = mediaSource.OpenToken,
-                        AlwaysBurnInSubtitleWhenTranscoding = playbackInfoDto?.AlwaysBurnInSubtitleWhenTranscoding ?? false
-                    }).ConfigureAwait(false);
+                LiveStreamResponse openStreamResult;
+                try
+                {
+                    openStreamResult = await _mediaInfoHelper.OpenMediaSource(
+                        HttpContext,
+                        new LiveStreamRequest
+                        {
+                            AudioStreamIndex = audioStreamIndex,
+                            DeviceProfile = playbackInfoDto?.DeviceProfile,
+                            EnableDirectPlay = enableDirectPlay.Value,
+                            EnableDirectStream = enableDirectStream.Value,
+                            ItemId = itemId,
+                            MaxAudioChannels = maxAudioChannels,
+                            MaxStreamingBitrate = maxStreamingBitrate,
+                            PlaySessionId = info.PlaySessionId,
+                            StartTimeTicks = startTimeTicks,
+                            SubtitleStreamIndex = subtitleStreamIndex,
+                            UserId = userId ?? Guid.Empty,
+                            OpenToken = mediaSource.OpenToken,
+                            AlwaysBurnInSubtitleWhenTranscoding = playbackInfoDto?.AlwaysBurnInSubtitleWhenTranscoding ?? false
+                        }).ConfigureAwait(false);
+                }
+                catch (LiveTvLimitException)
+                {
+                    // The app then offers the channels that are on (LiveTv/OnNow), which anyone can join
+                    return new PlaybackInfoResponse { ErrorCode = PlaybackErrorCode.RateLimitExceeded, MediaSources = [], PlaySessionId = info.PlaySessionId };
+                }
 
                 info.MediaSources = new[] { openStreamResult.MediaSource };
             }
