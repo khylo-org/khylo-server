@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 using Khylo.Api.Extensions;
 using Khylo.Api.Helpers;
+using Khylo.Common.Configuration;
 using Khylo.Common.Extensions;
 using Khylo.Controller.Authentication;
 using Khylo.Controller.Library;
@@ -28,6 +29,7 @@ public class QuickConnectController : BaseKhyloApiController
     private readonly IPasswordResetRequests _resetRequests;
     private readonly IUserManager _userManager;
     private readonly IActivityManager _activityManager;
+    private readonly HomeProfileStore _households;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="QuickConnectController"/> class.
@@ -37,18 +39,21 @@ public class QuickConnectController : BaseKhyloApiController
     /// <param name="resetRequests">The waiting "Forgot password" requests (a code typed here may be one of them).</param>
     /// <param name="userManager">The user manager.</param>
     /// <param name="activityManager">The activity log.</param>
+    /// <param name="applicationPaths">The application paths, for the households.</param>
     public QuickConnectController(
         IQuickConnect quickConnect,
         IAuthorizationContext authContext,
         IPasswordResetRequests resetRequests,
         IUserManager userManager,
-        IActivityManager activityManager)
+        IActivityManager activityManager,
+        IApplicationPaths applicationPaths)
     {
         _quickConnect = quickConnect;
         _authContext = authContext;
         _resetRequests = resetRequests;
         _userManager = userManager;
         _activityManager = activityManager;
+        _households = new HomeProfileStore(applicationPaths.ConfigurationDirectoryPath);
     }
 
     /// <summary>
@@ -117,7 +122,7 @@ public class QuickConnectController : BaseKhyloApiController
     /// <param name="code">Quick connect code to authorize.</param>
     /// <param name="userId">The user the authorize. Access to the requested user is required.</param>
     /// <response code="200">Quick connect result authorized successfully.</response>
-    /// <response code="403">Unknown user id.</response>
+    /// <response code="403">Unknown user id, or the caller is a kids profile.</response>
     /// <returns>Boolean indicating if the authorization was successful.</returns>
     [HttpPost("Authorize")]
     [Authorize]
@@ -125,6 +130,12 @@ public class QuickConnectController : BaseKhyloApiController
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<bool>> AuthorizeQuickConnect([FromQuery, Required] string code, [FromQuery] Guid? userId = null)
     {
+        // A kids profile never signs a device in (or approves a reset)
+        if (!HouseholdHead.MayAddDevices(_userManager.GetUserById(User.GetUserId()), _households))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, HouseholdHead.NotOnKids);
+        }
+
         userId = RequestHelpers.GetUserId(User, userId);
 
         try

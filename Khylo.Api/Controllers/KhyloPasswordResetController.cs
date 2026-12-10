@@ -7,6 +7,7 @@ using Khylo.Api.Constants;
 using Khylo.Api.Extensions;
 using Khylo.Api.Helpers;
 using Khylo.Common.Api;
+using Khylo.Common.Configuration;
 using Khylo.Common.Extensions;
 using Khylo.Common.Net;
 using Khylo.Controller.Authentication;
@@ -38,6 +39,7 @@ public class KhyloPasswordResetController : BaseKhyloApiController
     private readonly IAuthorizationContext _authContext;
     private readonly IActivityManager _activityManager;
     private readonly IQuickConnect _quickConnect;
+    private readonly HomeProfileStore _households;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="KhyloPasswordResetController"/> class.
@@ -48,13 +50,15 @@ public class KhyloPasswordResetController : BaseKhyloApiController
     /// <param name="authContext">The authorization context.</param>
     /// <param name="activityManager">The activity log.</param>
     /// <param name="quickConnect">Quick Connect (a code typed here may be one of its codes instead).</param>
+    /// <param name="applicationPaths">The application paths, for the households.</param>
     public KhyloPasswordResetController(
         IPasswordResetRequests requests,
         IUserManager userManager,
         INetworkManager networkManager,
         IAuthorizationContext authContext,
         IActivityManager activityManager,
-        IQuickConnect quickConnect)
+        IQuickConnect quickConnect,
+        IApplicationPaths applicationPaths)
     {
         _requests = requests;
         _userManager = userManager;
@@ -62,6 +66,7 @@ public class KhyloPasswordResetController : BaseKhyloApiController
         _authContext = authContext;
         _activityManager = activityManager;
         _quickConnect = quickConnect;
+        _households = new HomeProfileStore(applicationPaths.ConfigurationDirectoryPath);
     }
 
     /// <summary>
@@ -120,6 +125,7 @@ public class KhyloPasswordResetController : BaseKhyloApiController
     /// </summary>
     /// <param name="request">The code.</param>
     /// <response code="200">Approved; the name of the account it was for.</response>
+    /// <response code="403">The caller is a kids profile.</response>
     /// <response code="404">No open request this person may approve has that code.</response>
     /// <response code="409">It was already approved.</response>
     /// <response code="429">Too many wrong codes.</response>
@@ -127,6 +133,7 @@ public class KhyloPasswordResetController : BaseKhyloApiController
     [HttpPost("Approve")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
@@ -136,6 +143,12 @@ public class KhyloPasswordResetController : BaseKhyloApiController
         if (approver is null)
         {
             return Unauthorized();
+        }
+
+        // Kids profiles don't approve codes (an administrator always may)
+        if (!HouseholdHead.MayAddDevices(approver, _households) && !User.IsInRole(UserRoles.Administrator))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, HouseholdHead.NotOnKids);
         }
 
         // A Quick Connect code typed in the same box (the web app's Add a device page tries a reset first) isn't a wrong guess

@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Khylo.Api.Extensions;
 using Khylo.Api.Helpers;
+using Khylo.Common.Configuration;
 using Khylo.Common.Extensions;
 using Khylo.Common.Net;
 using Khylo.Controller.Authentication;
@@ -49,6 +50,7 @@ public class KhyloSignInCodesController : BaseKhyloApiController
     private readonly IServerConfigurationManager _config;
     private readonly IActivityManager _activityManager;
     private readonly ILogger<KhyloSignInCodesController> _logger;
+    private readonly HomeProfileStore _households;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="KhyloSignInCodesController"/> class.
@@ -59,13 +61,15 @@ public class KhyloSignInCodesController : BaseKhyloApiController
     /// <param name="config">The server configuration.</param>
     /// <param name="activityManager">The activity log.</param>
     /// <param name="logger">The logger.</param>
+    /// <param name="applicationPaths">The application paths, for the households.</param>
     public KhyloSignInCodesController(
         ISessionManager sessionManager,
         IUserManager userManager,
         IAuthorizationContext authContext,
         IServerConfigurationManager config,
         IActivityManager activityManager,
-        ILogger<KhyloSignInCodesController> logger)
+        ILogger<KhyloSignInCodesController> logger,
+        IApplicationPaths applicationPaths)
     {
         _sessionManager = sessionManager;
         _userManager = userManager;
@@ -73,6 +77,7 @@ public class KhyloSignInCodesController : BaseKhyloApiController
         _config = config;
         _activityManager = activityManager;
         _logger = logger;
+        _households = new HomeProfileStore(applicationPaths.ConfigurationDirectoryPath);
     }
 
     /// <summary>
@@ -83,8 +88,15 @@ public class KhyloSignInCodesController : BaseKhyloApiController
     [HttpPost]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<SignInCodeResult>> Create()
     {
+        // A kids profile never signs other devices in
+        if (!HouseholdHead.MayAddDevices(_userManager.GetUserById(User.GetUserId()), _households))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, HouseholdHead.NotOnKids);
+        }
+
         var auth = await _authContext.GetAuthorizationInfo(Request).ConfigureAwait(false);
         var userId = User.GetUserId();
         // Whole seconds, so every app's date reader understands the expiry time

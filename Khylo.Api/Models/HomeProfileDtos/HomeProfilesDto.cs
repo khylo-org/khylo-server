@@ -17,4 +17,16 @@ public class HomeProfilesDto
     /// Gets or sets a value indicating whether the caller can add and remove profiles.
     /// </summary>
     public bool CanManage { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the caller is the head of the household: only they sign a device out of the
+    /// account, change server and update the app. False for kids and the other profiles in the home.
+    /// </summary>
+    public bool IsHeadOfHousehold { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the caller may let devices in (approve a code, sign in another device).
+    /// False only for kids profiles.
+    /// </summary>
+    public bool CanAddDevices { get; set; }
 }

@@ -99,6 +99,8 @@ public class HomeProfilesController : BaseKhyloApiController
             Profiles = profiles,
             // The home's owner adds profiles: admins always, others when the server allows it
             CanManage = caller is not null && CanAddProfiles(caller) && profiles.Count - 1 < ProfileLimit(caller),
+            IsHeadOfHousehold = HouseholdHead.Is(caller, _store),
+            CanAddDevices = HouseholdHead.MayAddDevices(caller, _store),
         };
     }
 
