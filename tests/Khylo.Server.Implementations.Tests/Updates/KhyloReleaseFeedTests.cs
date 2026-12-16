@@ -53,6 +53,74 @@ public class KhyloReleaseFeedTests
     public void IsNewer_ComparesBuildNumbersAsNumbers(string candidate, string current, bool expected)
         => Assert.Equal(expected, KhyloReleaseFeed.IsNewer(candidate, current));
 
+    // The release page is shared by every Khylo app and each has its own build number: a newer release made for another app
+    // (the Windows app) must not become this server's update
+    private static string ReleaseJson(string tag, params string[] files)
+        => "{ \"tag_name\": \"" + tag + "\", \"prerelease\": false, \"draft\": false, \"body\": \"\", \"html_url\": \"u\", \"assets\": ["
+            + string.Join(",", files.Select(f => "{ \"name\": \"" + f + "\", \"browser_download_url\": \"https://github.com/khylo-org/khylo/releases/download/" + tag + "/" + f + "\" }"))
+            + "] }";
+
+    private static KhyloReleaseFeed.Release[] Releases(params string[] items)
+        => [.. KhyloReleaseFeed.Parse("[" + string.Join(",", items) + "]", "dev")];
+
+    [Fact]
+    public void NewestWithServerDownload_SkipsANewerReleaseThatIsOnlyForAnotherApp()
+    {
+        var releases = Releases(
+            ReleaseJson("DEV-V26.12.16.01", "khylo-desktop-26.12.16.01-windows-x64-setup.exe", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"),
+            ReleaseJson("DEV-V26.12.09.02", "khylo-server-26.12.09.02-windows-x64-setup.exe", "khylo-desktop-26.12.09.02-windows-x64-setup.exe", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"));
+
+        var found = KhyloReleaseFeed.NewestWithServerDownload(releases, build => "khylo-server-" + build[5..] + "-windows-x64-setup.exe");
+
+        Assert.Equal("DEV-V26.12.09.02", found?.Tag);
+    }
+
+    [Fact]
+    public void NewestWithServerDownload_TakesTheNewestOneThatHasIt()
+    {
+        var releases = Releases(
+            ReleaseJson("DEV-V26.12.20.01", "khylo-server-26.12.20.01-windows-x64-setup.exe", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"),
+            ReleaseJson("DEV-V26.12.16.01", "khylo-desktop-26.12.16.01-windows-x64-setup.exe", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"),
+            ReleaseJson("DEV-V26.12.09.02", "khylo-server-26.12.09.02-windows-x64-setup.exe", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"));
+
+        var found = KhyloReleaseFeed.NewestWithServerDownload(releases, build => "khylo-server-" + build[5..] + "-windows-x64-setup.exe");
+
+        Assert.Equal("DEV-V26.12.20.01", found?.Tag);
+    }
+
+    [Fact]
+    public void NewestWithServerDownload_NoReleaseHasIt_IsNothing()
+    {
+        var releases = Releases(
+            ReleaseJson("DEV-V26.12.16.01", "khylo-desktop-26.12.16.01-windows-x64-setup.exe", "SHA256SUMS.txt", "SHA256SUMS.txt.sig"));
+
+        Assert.Null(KhyloReleaseFeed.NewestWithServerDownload(releases, build => "khylo-server-" + build[5..] + "-windows-x64-setup.exe"));
+    }
+
+    [Fact]
+    public void NewestWithServerDownload_NeedsTheChecksumsAndTheSignatureToo()
+    {
+        // A release still being uploaded (or never signed) can't be installed, so it isn't offered yet
+        var releases = Releases(
+            ReleaseJson("DEV-V26.12.20.01", "khylo-server-26.12.20.01-windows-x64-setup.exe"),
+            ReleaseJson("DEV-V26.12.19.01", "khylo-server-26.12.19.01-windows-x64-setup.exe", "SHA256SUMS.txt"));
+
+        Assert.Null(KhyloReleaseFeed.NewestWithServerDownload(releases, build => "khylo-server-" + build[5..] + "-windows-x64-setup.exe"));
+    }
+
+    [Fact]
+    public void NewestWithServerDownload_WhereAnInstallDoesNotUpdateItself_AnyServerDownloadCounts()
+    {
+        // Docker has no file of its own to fetch, but still shouldn't be told about a release with nothing for servers in it
+        var releases = Releases(
+            ReleaseJson("DEV-V26.12.16.01", "khylo-desktop-26.12.16.01-windows-x64-setup.exe"),
+            ReleaseJson("DEV-V26.12.09.02", "khylo-server-docker-26.12.09.02-amd64.tar"));
+
+        var found = KhyloReleaseFeed.NewestWithServerDownload(releases, _ => null);
+
+        Assert.Equal("DEV-V26.12.09.02", found?.Tag);
+    }
+
     [Fact]
     public void ChecksumFor_FindsTheFileCaseInsensitively()
     {

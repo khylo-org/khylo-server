@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Khylo.Common.Configuration;
 using Khylo.Common.Events;
@@ -359,7 +360,38 @@ namespace Khylo.Server.Core.AppBase
         /// <param name="configuration">The old configuration.</param>
         protected virtual void OnNamedConfigurationUpdated(string key, object configuration)
         {
-            NamedConfigurationUpdated?.Invoke(this, new ConfigurationUpdateEventArgs(key, configuration));
+            var handlers = NamedConfigurationUpdated;
+            if (handlers is null)
+            {
+                return;
+            }
+
+            // The settings are already saved: one listener failing must not stop the others or fail the save.
+            // A file the settings point to that isn't there is the exception, the person saving has to hear about that.
+            FileNotFoundException? missingFile = null;
+            var args = new ConfigurationUpdateEventArgs(key, configuration);
+            foreach (var handler in handlers.GetInvocationList().Cast<EventHandler<ConfigurationUpdateEventArgs>>())
+            {
+                try
+                {
+                    handler(this, args);
+                }
+                catch (FileNotFoundException ex)
+                {
+                    missingFile ??= ex;
+                }
+#pragma warning disable CA1031 // Any listener may fail in any way
+                catch (Exception ex)
+#pragma warning restore CA1031
+                {
+                    Logger.LogError(ex, "The {Key} settings were saved, but {Listener} could not apply them", key, handler.Method.DeclaringType?.Name);
+                }
+            }
+
+            if (missingFile is not null)
+            {
+                ExceptionDispatchInfo.Throw(missingFile);
+            }
         }
 
         /// <inheritdoc />

@@ -770,6 +770,9 @@ namespace Khylo.Server.Implementations.Users
         /// <inheritdoc />
         public async Task InitializeAsync()
         {
+            // Two browsers (or one page loaded twice) can ask at the same moment; only one may make the first user
+            using var firstUserLock = await _userLock.LockAsync(Guid.Empty).ConfigureAwait(false);
+
             // TODO: Refactor the startup wizard so that it doesn't require a user to already exist.
             var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
             await using (dbContext.ConfigureAwait(false))

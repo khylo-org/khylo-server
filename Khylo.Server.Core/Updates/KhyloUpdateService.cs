@@ -148,7 +148,9 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
             using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var releases = KhyloReleaseFeed.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false), _state.Channel);
-            var newest = releases.FirstOrDefault();
+            // Only a release that has this server's own download counts: the page is shared with the other apps, whose builds
+            // have their own numbers, and a server must not offer an update it cannot install
+            var newest = KhyloReleaseFeed.NewestWithServerDownload(releases, OwnDownloadName);
             _state.Latest = newest is null ? null : new KhyloUpdateInfo { Build = newest.Tag, PublishedAt = newest.PublishedAt, Notes = KhyloReleaseFeed.WhatsNew(newest.Notes), Url = newest.Url };
             _state.LastChecked = DateTime.UtcNow;
             _checkError = null;
@@ -330,6 +332,21 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
         return WindowsUpdate.Decide(IsRealBuild, WindowsUpdate.InstalledFolder() is not null, Environment.IsPrivilegedProcess, WindowsUpdate.HelperInstalled());
     }
 
+    // The file this server updates from for a build: the Windows installer, or the .deb, .tar.gz or Mac download this install came
+    // from. Null where this install doesn't install updates itself (Docker).
+    internal static string? OwnDownloadName(string build)
+    {
+        var version = build.StartsWith("DEV-V", StringComparison.OrdinalIgnoreCase) ? build[5..] : build.TrimStart('V', 'v');
+        if (OperatingSystem.IsWindows())
+        {
+            var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+            return $"khylo-server-{version}-windows-{arch}-setup.exe";
+        }
+
+        var kind = UnixUpdate.HowInstalled();
+        return kind == UnixUpdate.Kind.None ? null : UnixUpdate.AssetName(kind, version, RuntimeInformation.ProcessArchitecture);
+    }
+
     private async Task PrepareAndHandOverAsync(string build, string startedBy, CancellationToken cancellationToken)
     {
         var unixKind = OperatingSystem.IsWindows() ? UnixUpdate.Kind.None : UnixUpdate.HowInstalled();
@@ -345,13 +362,9 @@ public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
         }
 
         var release = await FindReleaseAsync(build, cancellationToken).ConfigureAwait(false);
-        var version = build.StartsWith("DEV-V", StringComparison.OrdinalIgnoreCase) ? build[5..] : build.TrimStart('V', 'v');
-        var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
 
         // The same file the helper will look for: the Windows installer, or the .deb, .tar.gz or Mac download this install came from
-        var fileName = OperatingSystem.IsWindows()
-            ? $"khylo-server-{version}-windows-{arch}-setup.exe"
-            : UnixUpdate.AssetName(unixKind, version, RuntimeInformation.ProcessArchitecture);
+        var fileName = OwnDownloadName(build) ?? throw new PlatformNotSupportedException();
         if (!release.Assets.TryGetValue(fileName, out var address) || !address.StartsWith(KhyloReleaseFeed.DownloadPrefix, StringComparison.Ordinal))
         {
             throw new InvalidOperationException($"The release doesn't have the download for this server ({fileName}).");

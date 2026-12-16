@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Threading;
 using System.Xml;
 using System.Xml.Serialization;
 using Khylo.Model.IO;
@@ -13,6 +14,10 @@ namespace Khylo.Server.Core.Serialization
     /// </summary>
     public class MyXmlSerializer : IXmlSerializer
     {
+        // Virus scanners and backup programs hold a file for a moment after it changes
+        private const int WriteAttempts = 10;
+        private const int WriteRetryDelayMs = 100;
+
         // Need to cache these
         // http://dotnetcodebox.blogspot.com/2013/01/xmlserializer-class-may-result-in.html
         private readonly ConcurrentDictionary<string, XmlSerializer> _serializers = new();
@@ -71,9 +76,23 @@ namespace Khylo.Server.Core.Serialization
         /// <param name="file">The file.</param>
         public void SerializeToFile(object obj, string file)
         {
-            using (var stream = new FileStream(file, FileMode.Create, FileAccess.Write))
+            // Prepared in memory first, so a failure here never leaves the file on disk empty or half written
+            using var buffer = new MemoryStream();
+            SerializeToStream(obj, buffer);
+
+            for (var attempt = 1; ; attempt++)
             {
-                SerializeToStream(obj, stream);
+                try
+                {
+                    using var stream = new FileStream(file, FileMode.Create, FileAccess.Write);
+                    buffer.Position = 0;
+                    buffer.CopyTo(stream);
+                    return;
+                }
+                catch (IOException ex) when (attempt < WriteAttempts && ex is not (DirectoryNotFoundException or PathTooLongException))
+                {
+                    Thread.Sleep(WriteRetryDelayMs);
+                }
             }
         }
 

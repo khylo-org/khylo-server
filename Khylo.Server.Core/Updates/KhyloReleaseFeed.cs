@@ -25,6 +25,11 @@ public static class KhyloReleaseFeed
     /// </summary>
     public const string SignatureAsset = "SHA256SUMS.txt.sig";
 
+    /// <summary>
+    /// How the name of every server download starts: the installers, the .deb, the .tar.gz files and the Docker files.
+    /// </summary>
+    public const string ServerAssetPrefix = "khylo-server";
+
     private static readonly System.Text.RegularExpressions.Regex _tagPattern = new(
         @"^(DEV-)?V[0-9]{2}\.[0-9]{2}\.[0-9]{2,3}(\.[0-9]{2})?\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -89,6 +94,34 @@ public static class KhyloReleaseFeed
         }
 
         return releases.OrderByDescending(r => Key(r.Tag), VersionComparer.Instance).ToList();
+    }
+
+    /// <summary>
+    /// Finds the newest release that carries this server's own download. Every Khylo app publishes to the same release page, and
+    /// each app has its own build number, so the newest release can be for another app only (the Windows app, say). A server must
+    /// never offer that as its own update: no download for it, no update.
+    /// </summary>
+    /// <param name="releases">The releases, newest first (as <see cref="Parse"/> gives them).</param>
+    /// <param name="ownFile">The file this server updates from, for a release's build; null where this install doesn't install
+    /// updates itself (Docker), where any server download counts instead.</param>
+    /// <returns>The release, or null when no release has a download for this server.</returns>
+    public static Release? NewestWithServerDownload(IEnumerable<Release> releases, Func<string, string?> ownFile)
+    {
+        foreach (var release in releases)
+        {
+            var file = ownFile(release.Tag);
+            var hasDownload = file is null
+                ? release.Assets.Keys.Any(name => name.StartsWith(ServerAssetPrefix, StringComparison.OrdinalIgnoreCase))
+                : release.Assets.ContainsKey(file)
+                    && release.Assets.ContainsKey(ChecksumsAsset)
+                    && release.Assets.ContainsKey(SignatureAsset);
+            if (hasDownload)
+            {
+                return release;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

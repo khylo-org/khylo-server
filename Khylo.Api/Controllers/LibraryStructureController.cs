@@ -92,7 +92,9 @@ public class LibraryStructureController : BaseKhyloApiController
     {
         var libraryOptions = libraryOptionsDto?.LibraryOptions ?? new LibraryOptions();
 
-        foreach (var folder in paths ?? [])
+        // Folders come in the address (separated by commas) or in the options, where a name may hold a comma
+        var folders = paths is { Length: > 0 } ? paths : Array.ConvertAll(libraryOptions.PathInfos ?? [], i => i.Path);
+        foreach (var folder in folders)
         {
             if (LibraryFolderAccess.ProblemOpening(folder) is { } problem)
             {
