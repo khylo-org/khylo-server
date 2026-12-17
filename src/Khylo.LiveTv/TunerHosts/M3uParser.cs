@@ -24,6 +24,8 @@ namespace Khylo.LiveTv.TunerHosts
     {
         private const string ExtInfPrefix = "#EXTINF:";
 
+        private static readonly string[] _numberAttributes = ["tvg-chno", "tvg-id", "channel-id"];
+
         private readonly ILogger _logger;
         private readonly IHttpClientFactory _httpClientFactory;
 
@@ -35,6 +37,10 @@ namespace Khylo.LiveTv.TunerHosts
 
         [GeneratedRegex(@"([a-z0-9\-_]+)=\""([^""]+)\""", RegexOptions.IgnoreCase, "en-US")]
         private static partial Regex KeyValueRegex();
+
+        // Like "7", "1204" or "4.1"
+        [GeneratedRegex(@"^[0-9]{1,4}(\.[0-9]{1,2})?$")]
+        private static partial Regex ChannelNumberRegex();
 
         public async Task<List<ChannelInfo>> Parse(TunerHostInfo info, string channelIdPrefix, CancellationToken cancellationToken)
         {
@@ -100,7 +106,7 @@ namespace Khylo.LiveTv.TunerHosts
                         continue;
                     }
 
-                    var channel = GetChannelInfo(extInf, tunerHostId, trimmedLine);
+                    var channel = GetChannelInfo(extInf, tunerHostId);
                     channel.Id = channelIdPrefix + trimmedLine.GetMD5().ToString("N", CultureInfo.InvariantCulture);
 
                     channel.Path = trimmedLine;
@@ -112,7 +118,7 @@ namespace Khylo.LiveTv.TunerHosts
             return channels;
         }
 
-        private ChannelInfo GetChannelInfo(string extInf, string tunerHostId, string mediaUrl)
+        private ChannelInfo GetChannelInfo(string extInf, string tunerHostId)
         {
             var channel = new ChannelInfo()
             {
@@ -139,7 +145,7 @@ namespace Khylo.LiveTv.TunerHosts
             }
 
             channel.Name = GetChannelName(extInf, attributes);
-            channel.Number = GetChannelNumber(extInf, attributes, mediaUrl);
+            channel.Number = GetChannelNumber(extInf, attributes);
 
             attributes.TryGetValue("tvg-id", out string tvgId);
 
@@ -166,91 +172,36 @@ namespace Khylo.LiveTv.TunerHosts
             return channel;
         }
 
-        private string GetChannelNumber(string extInf, Dictionary<string, string> attributes, string mediaUrl)
+        /// <summary>
+        /// Finds the channel's real number, or null. A provider's stream id (in the address, or as a long tvg-id) is not one.
+        /// </summary>
+        private static string GetChannelNumber(string extInf, Dictionary<string, string> attributes)
         {
+            foreach (var key in _numberAttributes)
+            {
+                if (attributes.TryGetValue(key, out var value) && IsValidChannelNumber(value.Trim()))
+                {
+                    return value.Trim();
+                }
+            }
+
+            // The name comes last, because of channels like "5 USA" where 5 isn't meant to be the channel number.
+            // Format from SatIp:
+            // #EXTINF:0,84. VOX Schweiz
+            // #EXTINF:0,84.0 - VOX Schweiz
             var nameParts = extInf.Split(',', StringSplitOptions.RemoveEmptyEntries);
-            var nameInExtInf = nameParts.Length > 1 ? nameParts[^1].AsSpan().Trim() : ReadOnlySpan<char>.Empty;
-
-            string numberString = null;
-
-            if (attributes.TryGetValue("tvg-chno", out var attributeValue)
-                && double.TryParse(attributeValue, CultureInfo.InvariantCulture, out _))
+            var name = nameParts.Length > 1 ? nameParts[^1].Trim() : string.Empty;
+            var numberIndex = name.IndexOf(' ', StringComparison.Ordinal);
+            if (numberIndex > 0)
             {
-                numberString = attributeValue;
-            }
-
-            if (!IsValidChannelNumber(numberString))
-            {
-                if (attributes.TryGetValue("tvg-id", out attributeValue))
+                var numberPart = name[..numberIndex].Trim(' ', '.');
+                if (IsValidChannelNumber(numberPart))
                 {
-                    if (double.TryParse(attributeValue, CultureInfo.InvariantCulture, out _))
-                    {
-                        numberString = attributeValue;
-                    }
-                    else if (attributes.TryGetValue("channel-id", out attributeValue)
-                        && double.TryParse(attributeValue, CultureInfo.InvariantCulture, out _))
-                    {
-                        numberString = attributeValue;
-                    }
-                }
-
-                if (string.IsNullOrWhiteSpace(numberString))
-                {
-                    // Using this as a fallback now as this leads to Problems with channels like "5 USA"
-                    // where 5 isn't meant to be the channel number
-                    // Check for channel number with the format from SatIp
-                    // #EXTINF:0,84. VOX Schweiz
-                    // #EXTINF:0,84.0 - VOX Schweiz
-                    if (!nameInExtInf.IsEmpty && !nameInExtInf.IsWhiteSpace())
-                    {
-                        var numberIndex = nameInExtInf.IndexOf(' ');
-                        if (numberIndex > 0)
-                        {
-                            var numberPart = nameInExtInf[..numberIndex].Trim(stackalloc[] { ' ', '.' });
-                            if (double.TryParse(numberPart, CultureInfo.InvariantCulture, out _))
-                            {
-                                numberString = numberPart.ToString();
-                            }
-                        }
-                    }
+                    return numberPart;
                 }
             }
 
-            if (!IsValidChannelNumber(numberString))
-            {
-                numberString = null;
-            }
-
-            if (!string.IsNullOrWhiteSpace(numberString))
-            {
-                numberString = numberString.Trim();
-            }
-            else
-            {
-                if (string.IsNullOrWhiteSpace(mediaUrl))
-                {
-                    numberString = null;
-                }
-                else
-                {
-                    try
-                    {
-                        numberString = Path.GetFileNameWithoutExtension(mediaUrl.AsSpan().RightPart('/')).ToString();
-
-                        if (!IsValidChannelNumber(numberString))
-                        {
-                            numberString = null;
-                        }
-                    }
-                    catch
-                    {
-                        // Seeing occasional argument exception here
-                        numberString = null;
-                    }
-                }
-            }
-
-            return numberString;
+            return null;
         }
 
         private static bool IsValidChannelUrl(string url)
@@ -263,17 +214,8 @@ namespace Khylo.LiveTv.TunerHosts
                     || string.Equals(uri.Scheme, "udp", StringComparison.OrdinalIgnoreCase));
         }
 
-        private static bool IsValidChannelNumber(string numberString)
-        {
-            if (string.IsNullOrWhiteSpace(numberString)
-                || string.Equals(numberString, "-1", StringComparison.Ordinal)
-                || string.Equals(numberString, "0", StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            return double.TryParse(numberString, CultureInfo.InvariantCulture, out _);
-        }
+        private static bool IsValidChannelNumber(string number)
+            => ChannelNumberRegex().IsMatch(number) && !string.Equals(number, "0", StringComparison.Ordinal);
 
         private static string GetChannelName(string extInf, Dictionary<string, string> attributes)
         {

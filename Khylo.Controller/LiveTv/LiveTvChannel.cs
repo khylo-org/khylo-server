@@ -112,7 +112,8 @@ namespace Khylo.Controller.LiveTv
                 return string.Format(CultureInfo.InvariantCulture, "{0:0000000000.00000}", number) + "-" + (Name ?? string.Empty);
             }
 
-            return (Number ?? string.Empty) + "-" + (Name ?? string.Empty);
+            // Channels without a number come after the numbered ones, by name
+            return (string.IsNullOrWhiteSpace(Number) ? "9999999999.99999" : Number) + "-" + (Name ?? string.Empty);
         }
 
         public override string GetClientTypeName()

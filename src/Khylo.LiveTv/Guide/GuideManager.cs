@@ -454,7 +454,13 @@ public class GuideManager : IGuideManager
             forceUpdate = true;
         }
 
+        // Setting the name works the sort name out again: save it when the way channels are sorted has changed
+        var sortName = item.SortName;
         item.Name = channelInfo.Name;
+        if (!string.Equals(sortName, item.SortName, StringComparison.Ordinal))
+        {
+            forceUpdate = true;
+        }
 
         var currentPrimary = item.GetImageInfo(ImageType.Primary, 0);
         var imageUrlIsNull = string.IsNullOrWhiteSpace(channelInfo.ImageUrl);
