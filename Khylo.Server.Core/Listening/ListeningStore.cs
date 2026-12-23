@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Khylo.Common.Configuration;
+using Khylo.Controller.Entities;
 using Khylo.Controller.Library;
 using Khylo.Controller.Listening;
 using Microsoft.Data.Sqlite;
@@ -123,7 +124,9 @@ public partial class ListeningStore : IListeningHistory
         var added = 0;
         foreach (var offline in plays)
         {
-            if (_library.GetItemById(offline.ItemId) is not { } item || ListeningSnapshot.Describe(item, _library) is not { } play)
+            // Look the item up as this user, so a play can't be recorded (and later shown back) for an
+            // item in a library they can't open.
+            if (_library.GetItemById<BaseItem>(offline.ItemId, userId) is not { } item || ListeningSnapshot.Describe(item, _library) is not { } play)
             {
                 continue;
             }

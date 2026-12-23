@@ -132,6 +132,20 @@ public sealed class SharedChannelTests : IDisposable
         Assert.Null(HlsPlaylist.FindBest(List + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"a.m3u8\"\n", new Uri("http://tv.example/")));
     }
 
+    [Fact]
+    public void NonWebVariant_IsRejected()
+    {
+        // The chosen variant is handed to ffmpeg, which can open file:, gopher:, concat: and more, so a
+        // higher-bandwidth non-web variant must be skipped in favour of a plain web one.
+        const string Mixed = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nhttp://tv.example/low.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=9000000\ngopher://tv.example/evil\n";
+        Assert.Equal("http://tv.example/low.m3u8", HlsPlaylist.FindBest(Mixed, new Uri("http://tv.example/a/b.m3u8"))?.AbsoluteUri);
+
+        // When every variant points somewhere other than the web, nothing is chosen and the caller
+        // falls back to the channel's own (already validated) address.
+        const string AllBad = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000000\nfile:///etc/passwd\n";
+        Assert.Null(HlsPlaylist.FindBest(AllBad, new Uri("http://tv.example/a/b.m3u8")));
+    }
+
     private static void AssertInOrder(List<int> seen)
         => Assert.Equal(Enumerable.Range(seen[0], seen.Count), seen);
 

@@ -1078,6 +1078,18 @@ namespace Khylo.Controller.Entities
             {
                 var result = LibraryManager.GetItemsResult(query);
 
+                // A lookup by id doesn't get the user's library scope (AddUserToQuery only sets it when
+                // no ids are given), so without this an item from a library the user can't open would
+                // come back. Keep only what the user may see on its own, the same check the normal
+                // listing path (QueryWithPostFiltering) applies. An api-key caller has no user and is
+                // intentionally unfiltered, as elsewhere.
+                if (query.User is not null)
+                {
+                    var visibleItems = result.Items.Where(i => i.IsVisibleStandalone(query.User)).ToArray();
+                    result.Items = visibleItems;
+                    result.TotalRecordCount = visibleItems.Length;
+                }
+
                 if (query.OrderBy.Count == 0 && query.ItemIds.Length > 1)
                 {
                     result.Items = SortItemsByRequest(query, result.Items);

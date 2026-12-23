@@ -56,6 +56,7 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
     private readonly IItemQueryHelpers _queryHelpers;
     private readonly IServerConfigurationManager _serverConfigurationManager;
     private readonly ILibraryManager _libraryManager;
+    private readonly IItemTypeLookup _itemTypeLookup;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MovieSimilarItemsProvider"/> class.
@@ -64,16 +65,19 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
     /// <param name="queryHelpers">The shared query helpers.</param>
     /// <param name="serverConfigurationManager">The server configuration manager.</param>
     /// <param name="libraryManager">The library manager.</param>
+    /// <param name="itemTypeLookup">The item type lookup.</param>
     public MovieSimilarItemsProvider(
         IDbContextFactory<KhyloDbContext> dbProvider,
         IItemQueryHelpers queryHelpers,
         IServerConfigurationManager serverConfigurationManager,
-        ILibraryManager libraryManager)
+        ILibraryManager libraryManager,
+        IItemTypeLookup itemTypeLookup)
     {
         _dbProvider = dbProvider;
         _queryHelpers = queryHelpers;
         _serverConfigurationManager = serverConfigurationManager;
         _libraryManager = libraryManager;
+        _itemTypeLookup = itemTypeLookup;
     }
 
     /// <inheritdoc/>
@@ -113,11 +117,11 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
         SimilarItemsQuery query,
         CancellationToken cancellationToken)
     {
+        // Never Live TV programs: they are on for an hour, and often are the very movie being looked at.
         var includeItemTypes = new List<BaseItemKind> { BaseItemKind.Movie };
         if (_serverConfigurationManager.Configuration.EnableExternalContentInSuggestions)
         {
             includeItemTypes.Add(BaseItemKind.Trailer);
-            includeItemTypes.Add(BaseItemKind.LiveTvProgram);
         }
 
         var limit = query.Limit ?? 50;
@@ -133,7 +137,8 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
         {
             // Phase 1: Score all candidates per source item
             var sourceIds = sourceItems.Select(i => i.Id).ToList();
-            var perSourceScores = await ComputeBatchScoresAsync(sourceIds, context, cancellationToken).ConfigureAwait(false);
+            var candidateTypes = includeItemTypes.Select(kind => _itemTypeLookup.BaseItemKindNames[kind]).ToList();
+            var perSourceScores = await ComputeBatchScoresAsync(sourceIds, candidateTypes, context, cancellationToken).ConfigureAwait(false);
 
             var allCandidateIds = new HashSet<Guid>();
             foreach (var (_, scores) in perSourceScores)
@@ -242,7 +247,11 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
         }
     }
 
-    private static async Task<Dictionary<Guid, Dictionary<Guid, int>>> ComputeBatchScoresAsync(List<Guid> sourceIds, KhyloDbContext context, CancellationToken cancellationToken)
+    private static async Task<Dictionary<Guid, Dictionary<Guid, int>>> ComputeBatchScoresAsync(
+        List<Guid> sourceIds,
+        List<string> candidateTypes,
+        KhyloDbContext context,
+        CancellationToken cancellationToken)
     {
         var result = new Dictionary<Guid, Dictionary<Guid, int>>();
         foreach (var id in sourceIds)
@@ -255,6 +264,8 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
                 && context.BaseItems.Any(p => p.Id == e.PrimaryVersionId && p.TopParentId == e.TopParentId))
             .Select(e => e.Id);
 
+        // Only the best few candidates go on to the access filter, so other kinds of item are left out here:
+        // a full TV guide shares its genres with the movies and would otherwise take all of those places.
         foreach (var (valueType, weight) in _itemValueDimensions)
         {
             var sourceRows = await context.ItemValuesMap.AsNoTracking()
@@ -271,6 +282,7 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
 
             var candidateRows = await context.ItemValuesMap.AsNoTracking()
                 .Where(m => !hiddenVersionIds.Contains(m.ItemId) && m.ItemValue.Type == valueType && allKeys.Contains(m.ItemValue.CleanValue))
+                .Where(m => candidateTypes.Contains(m.Item.Type))
                 .Select(m => new { m.ItemId, Key = m.ItemValue.CleanValue })
                 .ToListAsync(cancellationToken).ConfigureAwait(false);
 
@@ -287,6 +299,7 @@ public sealed class MovieSimilarItemsProvider : ILocalSimilarItemsProvider<Movie
         {
             var personCandidateRows = await context.PeopleBaseItemMap.AsNoTracking()
                 .Where(m => !hiddenVersionIds.Contains(m.ItemId))
+                .Where(m => candidateTypes.Contains(m.Item.Type))
                 .Where(m => context.PeopleBaseItemMap
                     .Where(s => sourceIds.Contains(s.ItemId) && _scoredPersonTypes.Contains(s.People.PersonType))
                     .Select(s => s.PeopleId)

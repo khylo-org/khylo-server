@@ -34,7 +34,13 @@ public static partial class HlsPlaylist
 
             var match = Bandwidth().Match(lines[i]);
             var size = match.Success && long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
-            if (size > best && Uri.TryCreate(address, lines[i + 1], out var variant))
+
+            // A variant address is handed straight to ffmpeg's -i, and ffmpeg can open file:, gopher:,
+            // concat: and the like. Only ever follow a web address, so a provider (or anyone tampering
+            // with a plain-HTTP playlist) can't point the server at a local file or an internal service.
+            if (size > best
+                && Uri.TryCreate(address, lines[i + 1], out var variant)
+                && (variant.Scheme == Uri.UriSchemeHttp || variant.Scheme == Uri.UriSchemeHttps))
             {
                 best = size;
                 found = variant;

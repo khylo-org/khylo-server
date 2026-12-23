@@ -35,6 +35,7 @@ public sealed class MovieSimilarItemsProviderTests : SqliteDbTestFixture
     private readonly User _user = new("test", "auth-provider", "reset-provider");
     private readonly string _movieTypeName;
     private readonly string _folderTypeName;
+    private readonly string _programTypeName;
 
     private readonly Guid _source = Guid.NewGuid();
     private readonly Guid _sourceAlternate = Guid.NewGuid();
@@ -50,11 +51,17 @@ public sealed class MovieSimilarItemsProviderTests : SqliteDbTestFixture
     private readonly Guid _sameLibraryPrimary = Guid.NewGuid();
     private readonly Guid _sameLibraryVersion = Guid.NewGuid();
 
+    // A third scenario, on genres of its own: a TV guide full of programs that match the source better
+    // than the one library movie does.
+    private readonly Guid _guideSource = Guid.NewGuid();
+    private readonly Guid _guideMovie = Guid.NewGuid();
+
     public MovieSimilarItemsProviderTests()
     {
         var itemTypeLookup = new ItemTypeLookup();
         _movieTypeName = itemTypeLookup.BaseItemKindNames[BaseItemKind.Movie]!;
         _folderTypeName = itemTypeLookup.BaseItemKindNames[BaseItemKind.Folder]!;
+        _programTypeName = itemTypeLookup.BaseItemKindNames[BaseItemKind.LiveTvProgram]!;
 
         using (var context = CreateDbContext())
         {
@@ -68,7 +75,8 @@ public sealed class MovieSimilarItemsProviderTests : SqliteDbTestFixture
             CreateDbContextFactory(),
             CreateBaseItemRepository(itemTypeLookup),
             serverConfigurationManager.Object,
-            _libraryManager.Object);
+            _libraryManager.Object,
+            itemTypeLookup);
     }
 
     [Fact]
@@ -130,6 +138,14 @@ public sealed class MovieSimilarItemsProviderTests : SqliteDbTestFixture
         Assert.DoesNotContain(_sameLibraryVersion, items);
     }
 
+    [Fact]
+    public async Task GetSimilarItems_FullTvGuide_OffersTheMovieAndNoPrograms()
+    {
+        var items = await GetSimilarItemsAsync(_guideSource).ConfigureAwait(true);
+
+        Assert.Equal([_guideMovie], items);
+    }
+
     private void RestrictUserTo(params Guid[] libraryIds)
     {
         _libraryManager
@@ -189,7 +205,30 @@ public sealed class MovieSimilarItemsProviderTests : SqliteDbTestFixture
             CreateMap(sameLibraryPrimary, crossLibrary),
             CreateMap(sameLibraryVersion, crossLibrary));
 
+        SeedTvGuide(context);
+
         context.SaveChanges();
+    }
+
+    private void SeedTvGuide(KhyloDbContext context)
+    {
+        var western = CreateItemValue("Western", "western");
+        var history = CreateItemValue("History", "history");
+        context.ItemValues.AddRange(western, history);
+
+        var source = AddMovie(context, _guideSource, "Guide Source", primaryVersionId: null);
+        var movie = AddMovie(context, _guideMovie, "Guide Movie", primaryVersionId: null);
+        context.ItemValuesMap.AddRange(
+            CreateMap(source, western),
+            CreateMap(source, history),
+            CreateMap(movie, western));
+
+        // More than the candidates that are kept (three times the limit), each a better match than the movie.
+        for (var i = 0; i < 50; i++)
+        {
+            var program = AddMovie(context, Guid.NewGuid(), "Program " + i, primaryVersionId: null, typeName: _programTypeName);
+            context.ItemValuesMap.AddRange(CreateMap(program, western), CreateMap(program, history));
+        }
     }
 
     private void AddLibrary(KhyloDbContext context, Guid id, string name)
@@ -204,12 +243,12 @@ public sealed class MovieSimilarItemsProviderTests : SqliteDbTestFixture
         });
     }
 
-    private BaseItemEntity AddMovie(KhyloDbContext context, Guid id, string name, Guid? primaryVersionId, Guid? libraryId = null)
+    private BaseItemEntity AddMovie(KhyloDbContext context, Guid id, string name, Guid? primaryVersionId, Guid? libraryId = null, string? typeName = null)
     {
         var item = new BaseItemEntity
         {
             Id = id,
-            Type = _movieTypeName,
+            Type = typeName ?? _movieTypeName,
             Name = name,
             SortName = name,
             ParentId = libraryId,

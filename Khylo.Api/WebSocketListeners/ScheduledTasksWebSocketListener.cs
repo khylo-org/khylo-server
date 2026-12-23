@@ -1,8 +1,11 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Authentication;
 using System.Threading.Tasks;
 using Khylo.Controller.Net;
+using Khylo.Data;
 using Khylo.Data.Events;
+using Khylo.Database.Implementations.Enums;
 using Khylo.Model.Session;
 using Khylo.Model.Tasks;
 using Microsoft.Extensions.Logging;
@@ -44,6 +47,23 @@ public class ScheduledTasksWebSocketListener : BasePeriodicWebSocketListener<IEn
 
     /// <inheritdoc />
     protected override SessionMessageType StopType => SessionMessageType.ScheduledTasksInfoStop;
+
+    /// <summary>
+    /// Starts sending scheduled-task updates, but only to an administrator. The REST endpoint for
+    /// scheduled tasks is admin-only, so the socket that carries the same information must be too.
+    /// </summary>
+    /// <param name="message">The start message.</param>
+    protected override void Start(WebSocketMessageInfo message)
+    {
+        if (!message.Connection.AuthorizationInfo.IsApiKey
+            && (message.Connection.AuthorizationInfo.User is null
+                || !message.Connection.AuthorizationInfo.User.HasPermission(PermissionKind.IsAdministrator)))
+        {
+            throw new AuthenticationException("Only admin users can subscribe to scheduled task updates.");
+        }
+
+        base.Start(message);
+    }
 
     /// <summary>
     /// Gets the data to send.
