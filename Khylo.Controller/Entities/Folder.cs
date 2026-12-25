@@ -1076,25 +1076,43 @@ namespace Khylo.Controller.Entities
         {
             if (query.ItemIds.Length > 0)
             {
-                var result = LibraryManager.GetItemsResult(query);
-
                 // A lookup by id doesn't get the user's library scope (AddUserToQuery only sets it when
                 // no ids are given), so without this an item from a library the user can't open would
                 // come back. Keep only what the user may see on its own, the same check the normal
                 // listing path (QueryWithPostFiltering) applies. An api-key caller has no user and is
                 // intentionally unfiltered, as elsewhere.
-                if (query.User is not null)
+                if (query.User is null)
                 {
-                    var visibleItems = result.Items.Where(i => i.IsVisibleStandalone(query.User)).ToArray();
-                    result.Items = visibleItems;
-                    result.TotalRecordCount = visibleItems.Length;
+                    var unfiltered = LibraryManager.GetItemsResult(query);
+                    if (query.OrderBy.Count == 0 && query.ItemIds.Length > 1)
+                    {
+                        unfiltered.Items = SortItemsByRequest(query, unfiltered.Items);
+                    }
+
+                    return unfiltered;
                 }
+
+                // Filter before paging, the same way QueryWithPostFiltering does: the query honours
+                // Limit/StartIndex, so filtering the returned page afterwards would under-count the
+                // total and hand back short pages when ids are requested together with a limit.
+                var startIndex = query.StartIndex;
+                var limit = query.Limit;
+                query.StartIndex = null;
+                query.Limit = null;
+
+                var result = LibraryManager.GetItemsResult(query);
+                var visibleItems = result.Items.Where(i => i.IsVisibleStandalone(query.User)).ToArray();
 
                 if (query.OrderBy.Count == 0 && query.ItemIds.Length > 1)
                 {
-                    result.Items = SortItemsByRequest(query, result.Items);
+                    visibleItems = SortItemsByRequest(query, visibleItems);
                 }
 
+                result.TotalRecordCount = visibleItems.Length;
+                result.StartIndex = startIndex ?? 0;
+                result.Items = (limit.HasValue
+                    ? visibleItems.Skip(startIndex ?? 0).Take(limit.Value)
+                    : startIndex.HasValue ? visibleItems.Skip(startIndex.Value) : visibleItems).ToArray();
                 return result;
             }
 

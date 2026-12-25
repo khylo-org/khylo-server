@@ -59,13 +59,25 @@ public sealed class HouseholdHeadTests : IDisposable
     }
 
     [Fact]
-    public void AnAccountThatOnlyManagesTheServer_IsNot()
+    public void AnAccountThatOnlyManagesTheServer_CanStillSignOut()
     {
+        // A TV signed in as the admin account must never be left without Sign out
         var admin = NewUser("Admin");
         admin.SetPermission(PermissionKind.IsAdministrator, true);
         admin.SetPermission(PermissionKind.EnableMediaPlayback, false);
 
-        Assert.False(HouseholdHead.Is(admin, _store));
+        Assert.True(HouseholdHead.Is(admin, _store));
+    }
+
+    [Fact]
+    public void AnAdministratorWhoIsAProfileInSomeoneElsesHome_CanStillSignOut()
+    {
+        var owner = NewUser("Owner");
+        var admin = NewUser("Admin");
+        admin.SetPermission(PermissionKind.IsAdministrator, true);
+        _store.AddProfile(owner.Id, admin.Id);
+
+        Assert.True(HouseholdHead.Is(admin, _store));
     }
 
     [Fact]

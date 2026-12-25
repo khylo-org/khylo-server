@@ -107,7 +107,9 @@ public class LibraryController : BaseKhyloApiController
     /// <response code="404">Item not found.</response>
     /// <returns>A <see cref="FileStreamResult"/> with the original file.</returns>
     [HttpGet("Items/{itemId}/File")]
-    [Authorize]
+    // Require the download permission: serving the original bytes is a download, so this route
+    // must not let a user bypass the Download policy that Items/{itemId}/Download enforces.
+    [Authorize(Policy = Policies.Download)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesFile("video/*", "audio/*")]

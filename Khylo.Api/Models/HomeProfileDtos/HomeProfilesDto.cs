@@ -19,8 +19,9 @@ public class HomeProfilesDto
     public bool CanManage { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the caller is the head of the household: only they sign a device out of the
-    /// account, change server and update the app. False for kids and the other profiles in the home.
+    /// Gets or sets a value indicating whether the caller may sign a device out of the account, change server and update the
+    /// app: true for the head of the household and for every administrator account, false for kids and the other profiles in
+    /// the home.
     /// </summary>
     public bool IsHeadOfHousehold { get; set; }
 

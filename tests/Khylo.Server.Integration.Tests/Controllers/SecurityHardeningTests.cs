@@ -174,6 +174,30 @@ public sealed class SecurityHardeningTests : IClassFixture<KhyloApplicationFacto
         Assert.DoesNotContain(all!, u => u.Name == "shortpw");
     }
 
+    [Fact]
+    public async Task File_OriginalBytes_RequireTheDownloadPermission()
+    {
+        var (_, alice, aliceId, _) = await SetUpAsync();
+        var users = _factory.Services.GetRequiredService<IUserManager>();
+
+        // Items/{id}/File hands over the original bytes, so it must honour the download permission the
+        // same way Items/{id}/Download does. Authorization runs before the item is looked up, so a
+        // random id is enough: the permission alone decides 403 against the 404 a real lookup would give.
+        var policy = users.GetUserDto(users.GetUserById(aliceId)!).Policy!;
+        policy.EnableContentDownloading = false;
+        await users.UpdatePolicyAsync(aliceId, policy);
+
+        using var refused = await alice.GetAsync($"Items/{Guid.NewGuid():N}/File", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+
+        // With the permission back, the same request gets past authorization to the lookup.
+        policy.EnableContentDownloading = true;
+        await users.UpdatePolicyAsync(aliceId, policy);
+
+        using var allowed = await alice.GetAsync($"Items/{Guid.NewGuid():N}/File", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, allowed.StatusCode);
+    }
+
     private sealed class AuthResult
     {
         public string AccessToken { get; set; } = string.Empty;

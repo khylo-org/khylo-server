@@ -30,7 +30,9 @@ namespace Khylo.Server.Core.Updates;
 /// </summary>
 public sealed class KhyloUpdateService : BackgroundService, IKhyloUpdateService
 {
-    private const string ReleasesAddress = "https://api.github.com/repos/khylo-org/khylo/releases?per_page=30";
+    // 100 (GitHub's max per page) so a fresh install can find its own build and read its channel; finished
+    // (Stable) releases are never pruned, so a build missing from the list is taken to be a pruned Dev build.
+    private const string ReleasesAddress = "https://api.github.com/repos/khylo-org/khylo/releases?per_page=100";
 
     // A checksum list is a few kilobytes and its signature about seventy bytes; anything much bigger isn't one
     private const int MaxChecksumListBytes = 1024 * 1024;
